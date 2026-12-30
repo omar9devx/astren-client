@@ -346,13 +346,14 @@ class TestCrossPlatformWindowsAndMacOSContracts(unittest.TestCase):
     def test_start_here_command_macos_contracts(self) -> None:
         cmd = ROOT / "START-HERE.command"
         self.assertTrue(cmd.is_file(), "START-HERE.command missing!")
-        self.assertTrue(os.access(cmd, os.X_OK), "START-HERE.command must be executable!")
         src = cmd.read_text(encoding="utf-8")
         for needle in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3", "com.apple.quarantine", "PYWEBVIEW_GUI=cocoa", ".astren-deps-ready"):
             self.assertIn(needle, src, f"START-HERE.command missing {needle}")
-        r = subprocess.run(["bash", "-n", str(cmd)], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, f"bash -n START-HERE.command failed: {r.stderr}")
-
+        if os.name != "nt":
+            self.assertTrue(os.access(cmd, os.X_OK), "START-HERE.command must be executable!")
+            r = subprocess.run(["bash", "-n", str(cmd)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, f"bash -n START-HERE.command failed: {r.stderr}")
+          
     def test_pyinstaller_spec_bundles_both_version_resource_trees(self) -> None:
         spec = (ROOT / "AstrenClient.spec").read_text(encoding="utf-8")
         for needle in (
