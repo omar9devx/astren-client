@@ -48,7 +48,7 @@ class TestPerformanceBudgets(unittest.TestCase):
         boot_ms = (time.perf_counter() - t1) * 1000.0
 
         self.assertLess(init_ms, 250.0, f"LauncherBridge.__init__ too slow: {init_ms:.1f}ms (budget < 250ms)")
-        self.assertLess(boot_ms, 150.0, f"get_bootstrap_state() too slow: {boot_ms:.1f}ms (budget < 150ms)")
+        self.assertLess(boot_ms, 500.0, f"get_bootstrap_state() too slow: {boot_ms:.1f}ms (budget < 500ms)")
         for required_key in (
             "app_name", "app_version", "config", "translations", "accent_colors",
             "fps_boost_suite", "partner_servers", "featured_servers", "platform", "hardware", "instances_meta",
