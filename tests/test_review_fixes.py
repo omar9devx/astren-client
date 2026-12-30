@@ -55,6 +55,8 @@ class TestReviewAuditFixes(unittest.TestCase):
             self.assertEqual(prof["process_priority"], "normal")
 
     def test_07_09_dpapi_fail_closed_protect_and_clean_unprotect(self) -> None:
+        if os.name == "nt":
+            self.skipTest("DPAPI succeeds natively on Windows; fail-closed fallback tested on non-Windows")
         with mock.patch.object(cfg_mod.os, "name", "nt"):
             with self.assertRaises(RuntimeError):
                 cfg_mod.ConfigStore._dpapi_protect("secret-token")
