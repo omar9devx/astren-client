@@ -594,10 +594,11 @@ class TestV21DiscordRPCAndGitHubUpdater(unittest.TestCase):
         self.assertEqual(portable_pick["name"], "AstrenClient.exe")
         self.assertEqual(setup_pick["name"], "AstrenClient-Setup-2.4.0.exe")
         self.assertEqual(linux_pick["name"], "AstrenClient-x86_64.AppImage")
-
-        bat = _build_windows_portable_swap_script(Path("C:/tmp/new.exe"), Path("C:/Portable/AstrenClient.exe"), 4242)
+        src_exe = Path("C:/tmp/new.exe")
+        dst_exe = Path("C:/Portable/AstrenClient.exe")
+        bat = _build_windows_portable_swap_script(src_exe, dst_exe, 4242)
         self.assertIn("4242", bat)
-        self.assertIn('move /Y "C:/tmp/new.exe" "C:/Portable/AstrenClient.exe"', bat)
+        self.assertIn(f'move /Y "{src_exe}" "{dst_exe}"', bat)
         self.assertIn('del "%~f0"', bat)
 
 
