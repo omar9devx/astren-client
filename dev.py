@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Obsidian Client v2.4 — Unified Developer CLI.
+"""Astren Client v1.0 — Unified Developer CLI.
 
 Usage:
   python3 dev.py test        Run all Python tests, JS checks, CSS brace check & shell lint
   python3 dev.py doctor      Check environment, JS<->Python bridge parity & EN/AR i18n parity
-  python3 dev.py fps-report  Inspect hardware-aware FPS tuning & 16 mod config targets
-  python3 dev.py build-rust  Compile the native Rust obsidian-core binary
-  python3 dev.py run         Launch Obsidian Client
+  python3 dev.py fps-report  Inspect hardware-aware FPS tuning & 24 mod config targets
+  python3 dev.py build-rust  Compile the native Rust astren-core binary
+  python3 dev.py run         Launch Astren Client
   python3 dev.py clean       Remove __pycache__ and temporary build artifacts
 """
 
@@ -18,7 +18,9 @@ import json
 import os
 import re
 import shutil
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import subprocess
+import time
 import sys
 from pathlib import Path
 
@@ -30,19 +32,62 @@ def _run(cmd: list[str], cwd: Path = ROOT) -> int:
     return subprocess.call(cmd, cwd=str(cwd))
 
 
-def cmd_test(_args: argparse.Namespace) -> int:
-    """Run the full verification suite in one command."""
+def _run_test_file_worker(test_file: str) -> tuple[str, int, int, int, str]:
+    """Run a single unittest module in-process inside a persistent worker (zero interpreter respawn overhead)."""
+    import io
+    import unittest
+
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    mod = f"tests.{Path(test_file).stem}"
+    buf = io.StringIO()
+    suite = unittest.defaultTestLoader.loadTestsFromName(mod)
+    runner = unittest.TextTestRunner(stream=buf, verbosity=1)
+    res = runner.run(suite)
+    rc = 0 if res.wasSuccessful() else 1
+    return (Path(test_file).name, rc, res.testsRun, len(res.skipped), buf.getvalue())
+
+
+def cmd_test(args: argparse.Namespace) -> int:
+    """Run the full verification suite in parallel (4x-5x faster) with --serial fallback."""
     failures = 0
 
     print("\n[1/4] Python unit tests...")
-    if _run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"]) != 0:
-        failures += 1
+    if getattr(args, "serial", False):
+        if _run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"]) != 0:
+            failures += 1
+    else:
+        t0 = time.perf_counter()
+        test_files = sorted(str(p) for p in (ROOT / "tests").glob("test_*.py"))
+        workers = max(2, min(len(test_files), os.cpu_count() or 4))
+        total_ran = 0
+        total_skipped = 0
+        failed_outputs: list[tuple[str, str]] = []
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(_run_test_file_worker, tf) for tf in test_files]
+            for fut in as_completed(futs):
+                fname, rc, ran, skipped, out = fut.result()
+                total_ran += ran
+                total_skipped += skipped
+                if rc != 0:
+                    failed_outputs.append((fname, out))
+        dt = time.perf_counter() - t0
+        if failed_outputs:
+            for fname, out in sorted(failed_outputs):
+                print(f"\n--- FAILED: {fname} ---\n{out}")
+            failures += 1
+        else:
+            skip_note = f" (skipped={total_skipped})" if total_skipped else ""
+            print(f"  OK: {total_ran} tests across {len(test_files)} modules in {dt:.2f}s ({workers} workers){skip_note}")
 
     print("\n[2/4] JavaScript syntax & Shift GUI renderer check...")
     if shutil.which("node"):
         if _run(["node", "--check", "ui/app.js"]) != 0:
             failures += 1
         shift_test = ROOT / "tests" / "test_shift_studio.js"
+        ui_e2e = ROOT / "tests" / "test_ui_all_buttons_e2e.js"
+        if ui_e2e.is_file():
+            failures += 0 if _run(["node", str(ui_e2e)]) == 0 else 1
         if shift_test.exists() and _run(["node", str(shift_test)]) != 0:
             failures += 1
     else:
@@ -75,7 +120,7 @@ def cmd_test(_args: argparse.Namespace) -> int:
 def cmd_doctor(_args: argparse.Namespace) -> int:
     """Verify dev toolchain, JS<->Python API bridge parity, and i18n EN/AR parity."""
     ok = True
-    print("=== Obsidian Client v2.4 — Developer Doctor ===")
+    print("=== Astren Client v1.0 — Developer Doctor ===")
     for tool in ("python3", "node", "java", "cargo"):
         found = shutil.which(tool)
         status = found if found else "NOT FOUND"
@@ -123,6 +168,23 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
     print(f"  Shift Lock : {'OK (removed)' if shift_locked else 'WARNING (exposed!)'}")
     if not shift_locked:
         ok = False
+    shifter_ok = (
+        'data-tab="shifter"' in html
+        and (ROOT / "launcher" / "shifter_manager.py").is_file()
+        and (ROOT / "astren-shifter" / "LICENSE").is_file()
+    )
+    print(f"  Shifter1.0 : {'OK (MIT clean-room)' if shifter_ok else 'MISSING'}")
+    mize_ok = (
+        'id="mize-card"' in html
+        and (ROOT / "launcher" / "mize_manager.py").is_file()
+        and (ROOT / "astren-mize" / "LICENSE").is_file()
+        and (ROOT / "astren-mize" / "src" / "main" / "java" / "com" / "astrenclient" / "mize" / "render" / "AstrenTitleScreen.java").is_file()
+    )
+    print(f"  AstrenMize : {'OK (Optimizer + Ember UI)' if mize_ok else 'MISSING'}")
+    if not mize_ok:
+        ok = False
+    if not shifter_ok:
+        ok = False
 
     print("Status:", "HEALTHY" if ok else "ISSUES DETECTED")
     return 0 if ok else 1
@@ -139,14 +201,14 @@ def cmd_fps_report(args: argparse.Namespace) -> int:
 
 
 def cmd_build_rust(_args: argparse.Namespace) -> int:
-    """Build native Rust obsidian-core binary."""
+    """Build native Rust astren-core binary."""
     if os.name == "nt":
         return _run(["cmd", "/c", "build_rust_core.bat"])
     return _run(["bash", "build_rust_core.sh"])
 
 
 def cmd_run(_args: argparse.Namespace) -> int:
-    """Launch Obsidian Client directly."""
+    """Launch Astren Client directly."""
     return _run([sys.executable, "app.py"])
 
 
@@ -166,7 +228,7 @@ def cmd_clean(_args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Obsidian Client v2.4 Developer CLI")
+    parser = argparse.ArgumentParser(description="Astren Client v1.0 Developer CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("test", help="Run all tests and lint checks")
@@ -176,8 +238,8 @@ def main(argv: list[str] | None = None) -> int:
     fps_p.add_argument("--preset", default="obsidian_ultra", help="JVM preset name")
     fps_p.add_argument("--java", type=int, default=21, help="Java major version")
 
-    sub.add_parser("build-rust", help="Build native Rust obsidian-core binary")
-    sub.add_parser("run", help="Launch Obsidian Client")
+    sub.add_parser("build-rust", help="Build native Rust astren-core binary")
+    sub.add_parser("run", help="Launch Astren Client")
     sub.add_parser("clean", help="Clean __pycache__ and .pyc files")
 
     args = parser.parse_args(argv)

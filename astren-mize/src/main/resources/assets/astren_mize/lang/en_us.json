@@ -1,0 +1,13 @@
+{
+  "key.categories.astren_mize": "AstrenMize Optimizer",
+  "key.astren_mize.studio": "Open AstrenMize Optimizer",
+  "key.astren_mize.trim_ram": "Quick Memory Trim",
+  "astren_mize.title.tagline": "v1.0 • Powered by AstrenMize (Zero Paywall)",
+  "astren_mize.menu.singleplayer": "Singleplayer",
+  "astren_mize.menu.multiplayer": "Multiplayer",
+  "astren_mize.menu.reconnect": "Quick Reconnect",
+  "astren_mize.menu.host_world": "Host World (Free LAN / e4mc)",
+  "astren_mize.menu.optimizer": "AstrenMize Optimizer",
+  "astren_mize.menu.settings": "Settings",
+  "astren_mize.menu.wardrobe": "Free Wardrobe"
+}

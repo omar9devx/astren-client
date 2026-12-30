@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Obsidian Client v2.4 — All-in-One Fast Setup, Compile, Test & Package Script
+# Astren Client v1.0 — All-in-One Fast Setup, Compile, Test & Package Script
 # 1. Installs system dependencies (Fedora/Debian/Ubuntu/Arch/openSUSE)
 # 2. Installs & configures Rust + Cargo (+ Windows GNU target)
 # 3. Sets up cached Python .venv + requirements + PyInstaller
-# 4. Runs Rust tests & compiles native Rust core (obsidian-core & .exe)
+# 4. Runs Rust tests & compiles native Rust core (astren-core & .exe)
 # 5. Runs dev.py doctor & all unit/JS/CSS/shell tests
 # 6. Builds smaller portable Linux AppImage & Windows EXE (native/WSL/Wine)
 # ==============================================================================
@@ -37,12 +37,12 @@ for arg in "$@"; do
   esac
 done
 
-export OBSIDIAN_CLEAN_BUILD="$CLEAN_BUILD"
+export ASTREN_CLEAN_BUILD="$CLEAN_BUILD"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc 2>/dev/null || echo 4)}"
 
-log()  { echo -e "\n\033[1;35m[Obsidian Build]\033[0m $*"; }
-warn() { echo -e "\033[1;33m[Obsidian Warn]\033[0m $*"; }
-ok()   { echo -e "\033[1;32m[Obsidian OK]\033[0m $*"; }
+log()  { echo -e "\n\033[1;35m[Astren Build]\033[0m $*"; }
+warn() { echo -e "\033[1;33m[Astren Warn]\033[0m $*"; }
+ok()   { echo -e "\033[1;32m[Astren OK]\033[0m $*"; }
 
 # ------------------------------------------------------------------------------
 # 1. Install System Dependencies
@@ -158,7 +158,7 @@ has_windows_rust_target() {
 compile_rust() {
   mkdir -p "$ROOT_DIR/bin"
 
-  log "Compiling obsidian-core (release) for Linux..."
+  log "Compiling astren-core (release) for Linux..."
   (cd "$ROOT_DIR/rust_core" && cargo build --release)
 
   if [ "$SKIP_TESTS" -eq 0 ]; then
@@ -173,19 +173,19 @@ compile_rust() {
       ok "Rust tests cached (rust_core unchanged)."
     fi
   fi
-  cp -f "$ROOT_DIR/rust_core/target/release/obsidian-core" "$ROOT_DIR/bin/obsidian-core"
-  chmod +x "$ROOT_DIR/bin/obsidian-core"
-  ok "Built Linux Rust core: $ROOT_DIR/bin/obsidian-core"
+  cp -f "$ROOT_DIR/rust_core/target/release/astren-core" "$ROOT_DIR/bin/astren-core"
+  chmod +x "$ROOT_DIR/bin/astren-core"
+  ok "Built Linux Rust core: $ROOT_DIR/bin/astren-core"
 
   if [ "$BUILD_EXE" -eq 1 ] && command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
     if has_windows_rust_target; then
-      log "Cross-compiling obsidian-core.exe for Windows (x86_64-pc-windows-gnu)..."
+      log "Cross-compiling astren-core.exe for Windows (x86_64-pc-windows-gnu)..."
       (cd "$ROOT_DIR/rust_core" && CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
         cargo build --release --target x86_64-pc-windows-gnu)
-      cp -f "$ROOT_DIR/rust_core/target/x86_64-pc-windows-gnu/release/obsidian-core.exe" "$ROOT_DIR/bin/obsidian-core.exe"
-      ok "Built Windows Rust core: $ROOT_DIR/bin/obsidian-core.exe"
+      cp -f "$ROOT_DIR/rust_core/target/x86_64-pc-windows-gnu/release/astren-core.exe" "$ROOT_DIR/bin/astren-core.exe"
+      ok "Built Windows Rust core: $ROOT_DIR/bin/astren-core.exe"
     else
-      warn "Windows Rust stdlib (x86_64-pc-windows-gnu) not installed; skipping obsidian-core.exe cross-compile."
+      warn "Windows Rust stdlib (x86_64-pc-windows-gnu) not installed; skipping astren-core.exe cross-compile."
       warn "On Fedora install: sudo dnf install -y rust-std-static-x86_64-pc-windows-gnu (or use rustup)."
     fi
   fi
@@ -213,7 +213,7 @@ package_appimage() {
     return 0
   fi
   log "Building portable Linux AppImage..."
-  OBSIDIAN_SKIP_RUST_BUILD=1 bash "$ROOT_DIR/build_appimage.sh"
+  ASTREN_SKIP_RUST_BUILD=1 bash "$ROOT_DIR/build_appimage.sh"
 }
 
 # ------------------------------------------------------------------------------
@@ -233,7 +233,7 @@ package_exe() {
   esac
 
   if grep -qi microsoft /proc/version 2>/dev/null && command -v powershell.exe >/dev/null 2>&1; then
-    log "WSL detected — invoking Windows PowerShell to build ObsidianClient.exe..."
+    log "WSL detected — invoking Windows PowerShell to build AstrenClient.exe..."
     local WIN_ROOT
     WIN_ROOT="$(wslpath -w "$ROOT_DIR")"
     powershell.exe -ExecutionPolicy Bypass -Command "Set-Location '$WIN_ROOT'; & '.\build_exe.ps1'"
@@ -270,15 +270,15 @@ package_exe() {
       PYI_FLAGS=("--noconfirm" "--workpath" "build/pyi_win")
       [ "$CLEAN_BUILD" -eq 1 ] && PYI_FLAGS+=("--clean")
       log "Building Windows executable via Wine + PyInstaller ($(wine python --version | tr -d '\r'))..."
-      wine python -m PyInstaller "${PYI_FLAGS[@]}" ObsidianClient.spec
-      if [ -f "$ROOT_DIR/dist/ObsidianClient.exe" ]; then
-        ok "Built Windows executable: $ROOT_DIR/dist/ObsidianClient.exe"
+      wine python -m PyInstaller "${PYI_FLAGS[@]}" AstrenClient.spec
+      if [ -f "$ROOT_DIR/dist/AstrenClient.exe" ]; then
+        ok "Built Windows executable: $ROOT_DIR/dist/AstrenClient.exe"
         return 0
       fi
     fi
   fi
 
-  warn "Wine is not installed or Windows Python setup failed; cannot build dist/ObsidianClient.exe on Linux."
+  warn "Wine is not installed or Windows Python setup failed; cannot build dist/AstrenClient.exe on Linux."
   warn "Install Wine (e.g. 'sudo dnf install -y wine') and re-run without --skip-sysdeps."
 }
 

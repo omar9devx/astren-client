@@ -1,4 +1,4 @@
-"""Smart Crash Doctor & Parallel TCP Server Latency Pinger for Obsidian Client v2."""
+"""Smart Crash Doctor & Parallel TCP Server Latency Pinger for Astren Client v2."""
 
 from __future__ import annotations
 
@@ -14,7 +14,23 @@ from typing import Any
 from .rust_bridge import rust_analyze_crash
 
 
+# Dynamic FPS >= 3.11.11 renamed the enum constant PowerState.HIDDEN to
+# PowerState.INVISIBLE, so a config/dynamic_fps.json written by an older Obsidian
+# Client aborts Minecraft at startup with:
+#   No enum constant dynamic_fps.impl.PowerState.HIDDEN   (exit code 4294967295)
+# Diagnosed first: the file is ours, the fix is deterministic, and the generic
+# Rust/heuristic rules would otherwise file it as an unknown mod crash.
+DYNAMICFPS_STATE_RULE: tuple[str, str, str, str, str] = (
+    r"No enum constant dynamic_fps\.impl\.PowerState\.HIDDEN|dynamic_fps\.impl\.PowerState\.HIDDEN",
+    "Stale Dynamic FPS Config (PowerState.HIDDEN)",
+    "Dynamic FPS 3.11.11 renamed PowerState.HIDDEN to PowerState.INVISIBLE, so Minecraft exits immediately (exit code 4294967295). Astren Client migrates config/dynamic_fps.json automatically before every launch - run the repair now, then press Launch again.",
+    "heal_dynamic_fps",
+    "Repair Dynamic FPS Config Now",
+)
+
+
 CRASH_RULES: list[tuple[str, str, str, str, str]] = [
+    DYNAMICFPS_STATE_RULE,
     (
         r"VK_ERROR_INITIALIZATION_FAILED|Failed to enumerate surface present modes|VulkanGpuSurface|VK_KHR_wayland_surface",
         "Vulkan Wayland Surface Error (NVIDIA Legacy Driver)",
@@ -32,7 +48,7 @@ CRASH_RULES: list[tuple[str, str, str, str, str]] = [
     (
         r"UnsupportedClassVersionError|class file version (\d+)\.0",
         "Java Version Mismatch",
-        "This Minecraft version or mod requires a newer Java runtime (usually Java 21 for MC 1.20.5+ or Java 17 for MC 1.18–1.20.4). Switch Java Mode to Auto.",
+        "This Minecraft version or mod requires a newer Java runtime (usually Java 21 for MC 1.20.5+ or Java 17 for MC 1.20–1.20.4). Switch Java Mode to Auto.",
         "java_auto",
         "Switch Java to Auto",
     ),
@@ -74,9 +90,9 @@ CRASH_RULES: list[tuple[str, str, str, str, str]] = [
     (
         r"Unrecognized VM option|Could not create the Java Virtual Machine",
         "Invalid JVM Argument",
-        "A custom JVM flag is unsupported by the selected Java version. Switch JVM Preset to 'Obsidian Ultra FPS'.",
+        "A custom JVM flag is unsupported by the selected Java version. Switch JVM Preset to 'Astren Ultra FPS'.",
         "reset_jvm",
-        "Reset JVM to Obsidian Ultra",
+        "Reset JVM to Astren Ultra",
     ),
     (
         r"Invalid session|Session ID is invalid|Failed to verify username|Authentication servers are down",
@@ -129,29 +145,48 @@ def extract_culprit_mod(lines: list[str]) -> str:
     return ""
 
 
+def _rule_diagnosis(
+    rule: tuple[str, str, str, str, str],
+    tail: str,
+    exit_code: int,
+    culprit: str,
+) -> dict[str, Any] | None:
+    """Match one CRASH_RULES entry against the log tail and build its diagnosis."""
+    pattern, title, advice, action_id, action_label = rule
+    if not re.search(pattern, tail, re.IGNORECASE):
+        return None
+    if culprit:
+        advice = f"{advice} (Suspected mod: {culprit})"
+    return {
+        "exit_code": exit_code,
+        "title": title,
+        "advice": advice,
+        "action_id": action_id,
+        "action_label": action_label,
+        "culprit_mod": culprit,
+    }
+
+
 def analyze_crash_log(lines: list[str], exit_code: int) -> dict[str, Any] | None:
     """Inspect recent Minecraft stdout/stderr lines and return an actionable diagnosis + culprit mod."""
     if exit_code == 0:
         return None
     culprit = extract_culprit_mod(lines)
+    tail = "\n".join(lines[-160:])
+    # Our own config writer is the source of this crash, so diagnose (and heal) it
+    # before the generic Rust/heuristic rules can file it as an unknown mod crash.
+    fast = _rule_diagnosis(DYNAMICFPS_STATE_RULE, tail, exit_code, culprit)
+    if fast is not None:
+        return fast
     rust_diag = rust_analyze_crash(lines, exit_code)
     if rust_diag is not None:
         if culprit and not rust_diag.get("culprit_mod"):
             rust_diag["culprit_mod"] = culprit
         return rust_diag
-    tail = "\n".join(lines[-160:])
-    for pattern, title, advice, action_id, action_label in CRASH_RULES:
-        if re.search(pattern, tail, re.IGNORECASE):
-            if culprit:
-                advice = f"{advice} (Suspected mod: {culprit})"
-            return {
-                "exit_code": exit_code,
-                "title": title,
-                "advice": advice,
-                "action_id": action_id,
-                "action_label": action_label,
-                "culprit_mod": culprit,
-            }
+    for rule in CRASH_RULES:
+        diag = _rule_diagnosis(rule, tail, exit_code, culprit)
+        if diag is not None:
+            return diag
     return {
         "exit_code": exit_code,
         "title": f"Minecraft Exited Unexpectedly (Code {exit_code})",
@@ -279,7 +314,7 @@ def ping_server_tcp(address: str, timeout: float = 2.0) -> dict[str, Any]:
                 )
                 sock.sendall(_pack_varint(len(handshake)) + handshake)
                 sock.sendall(b"\x01\x00")
-                _pkt_len = _read_varint(sock)
+                _read_varint(sock)  # packet length (consumed from the stream)
                 pkt_id = _read_varint(sock)
                 if pkt_id == 0:
                     json_len = _read_varint(sock)
@@ -300,7 +335,7 @@ def ping_server_tcp(address: str, timeout: float = 2.0) -> dict[str, Any]:
                         ping_pkt = b"\x01" + ping_payload
                         t_ping = time.perf_counter()
                         sock.sendall(_pack_varint(len(ping_pkt)) + ping_pkt)
-                        _pong_len = _read_varint(sock)
+                        _read_varint(sock)  # pong packet length
                         pong_id = _read_varint(sock)
                         if pong_id == 1:
                             _recv_exact(sock, 8)

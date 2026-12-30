@@ -18,7 +18,7 @@ from urllib3.util.retry import Retry
 
 from .config import CACHE_DIR
 
-USER_AGENT = "ObsidianClient/2.4.0 (Cross-Platform Minecraft-Java-Client)"
+USER_AGENT = "AstrenClient/1.0.0 (Cross-Platform Minecraft-Java-Client)"
 MOJANG_MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 ADOPTIUM_RELEASES_URL = "https://api.adoptium.net/v3/info/available_releases"
 ADOPTIUM_ASSETS_URL = "https://api.adoptium.net/v3/assets/latest/{major}/hotspot"
@@ -64,20 +64,22 @@ _MOJANG_MEM: dict[str, Any] = {"data": None, "ts": 0.0, "refreshing": False}
 _ADOPTIUM_MEM: dict[str, Any] = {"data": None, "ts": 0.0, "refreshing": False}
 
 
-def create_pooled_session() -> requests.Session:
-    """Create a thread-safe pooled HTTP session with automatic transient retries."""
-    session = requests.Session()
-    retry = Retry(total=2, backoff_factor=0.3, status_forcelist=(429, 500, 502, 503, 504))
-    adapter = HTTPAdapter(pool_connections=32, pool_maxsize=64, max_retries=retry)
-    session.mount("https://", adapter)
-    session.mount("http://", adapter)
-    session.headers.update({"User-Agent": USER_AGENT, "Accept": "application/json"})
-    return session
+def create_pooled_session() -> Any:
+    """Create a thread-safe pooled HTTP session (HTTP/2+HTTP/3 via niquests, or requests fallback)."""
+    from .http_client import create_session
+    return create_session(
+        pool_connections=32,
+        pool_maxsize=64,
+        retries=2,
+        backoff_factor=0.3,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json", "Accept-Encoding": "gzip, deflate"},
+    )
 
 
 HTTP_SESSION = create_pooled_session()
 _MODRINTH_SEARCH_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
-_MODRINTH_SEARCH_TTL = 90.0
+_MODRINTH_SEARCH_TTL = 240.0
+_MODRINTH_SEARCH_MAX_ENTRIES = 128
 _MODRINTH_SEARCH_MAX = 96
 
 
@@ -210,7 +212,7 @@ def fetch_adoptium_available_releases(force_refresh: bool = False) -> dict[str, 
 def fetch_adoptium_binary_info(major_version: int) -> dict[str, Any] | None:
     """Fetch native OS/Arch (Windows/Linux/macOS, x64/aarch64) JRE (fallback JDK) download info."""
     os_name, arch = get_adoptium_os_arch()
-    for image_type in ("jre", "jdk"):
+    for image_type in ("jdk", "jre"):
         url = ADOPTIUM_ASSETS_URL.format(major=major_version)
         resp = HTTP_SESSION.get(
             url,

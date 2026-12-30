@@ -64,7 +64,7 @@ class TestFullscreenFpsAndRustExpansion(unittest.TestCase):
                 self.returncode = 0
                 self.stdout = stdout
 
-        with patch("launcher.rust_bridge.find_rust_core_binary", return_value=Path("/usr/bin/obsidian-core")):
+        with patch("launcher.rust_bridge.find_rust_core_binary", return_value=Path("/usr/bin/astren-core")):
             with patch("subprocess.run", return_value=FakeProc(json.dumps({"removed": 3, "removed_files": 3, "freed_mb": 1.5}))):
                 res = rust_bridge.rust_clean_cache(Path("/tmp"), keep=["shaders"])
                 self.assertEqual(res["removed_files"], 3)

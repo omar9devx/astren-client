@@ -1,4 +1,4 @@
-"""Brutal Adversarial, Concurrency, Security & Static-Runtime Audit Suite for Obsidian Client v2.4.
+"""Brutal Adversarial, Concurrency, Security & Static-Runtime Audit Suite for Astren Client v1.0.
 
 Designed to catch real, high-severity bugs:
 - JS <-> Python API arity mismatches & orphaned backend events

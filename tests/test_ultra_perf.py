@@ -1,4 +1,4 @@
-"""Comprehensive tests for Obsidian Client ULTRA-PERF Deep Calibration Engine."""
+"""Comprehensive tests for Astren Client ULTRA-PERF Deep Calibration Engine."""
 
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ class TestUltraPerfEngine(unittest.TestCase):
         }
         p_high = compute_ultra_perf_plan(high_probe, java_major=21)
         self.assertEqual(p_high["tier"], "enthusiast")
-        self.assertEqual(p_high["jvm_preset"], "zgc")
+        self.assertEqual(p_high["jvm_preset"], "astren_cloor")
         self.assertEqual(p_high["ram_max_mb"], 8192)
         self.assertTrue(p_high["use_persistent_mapping"])
         self.assertFalse(p_high["use_no_error_gl_context"])
@@ -160,6 +160,36 @@ class TestUltraPerfEngine(unittest.TestCase):
             self.assertTrue(report["verification"]["passed"])
             self.assertGreaterEqual(report["verification"]["total_checks"], 4)
 
+
+
+    def test_ultra_perf_snapshot_and_restore_preserves_user_baseline(self) -> None:
+        from launcher.ultra_perf import snapshot_before_ultra_perf, restore_ultra_perf_snapshot
+        from launcher import fps_optimizer
+
+        # Verify astren_cloor v4 pro flags
+        c25 = fps_optimizer.build_optimized_jvm_args("astren_cloor", 25, 2048, 4096, mc_version="26.4")
+        for flag in ("-XX:+PerfDisableSharedMem", "-XX:+DisableExplicitGC", "-XX:+SegmentedCodeCache", "-XX:ZMarkStackSpaceLimit=2G", "-XX:+UseSuperWord"):
+            self.assertIn(flag, c25)
+
+        class DummyCfg:
+            def __init__(self):
+                self.d = {"java.ram_mb": 4096, "java.min_ram_mb": 2048, "optimization.jvm_preset": "balanced"}
+            def get(self, k, default=None):
+                return self.d.get(k, default)
+            def update_many(self, u):
+                self.d.update(u)
+
+        with tempfile.TemporaryDirectory() as td:
+            gdir = Path(td)
+            (gdir / "options.txt").write_text("renderDistance:12\n", encoding="utf-8")
+            cfg = DummyCfg()
+            self.assertTrue(snapshot_before_ultra_perf(gdir, cfg))
+            cfg.update_many({"java.ram_mb": 6144, "optimization.jvm_preset": "astren_cloor"})
+            (gdir / "options.txt").write_text("renderDistance:8\n", encoding="utf-8")
+            self.assertTrue(restore_ultra_perf_snapshot(gdir, cfg))
+            self.assertEqual(cfg.get("java.ram_mb"), 4096)
+            self.assertEqual(cfg.get("optimization.jvm_preset"), "balanced")
+            self.assertEqual((gdir / "options.txt").read_text(encoding="utf-8"), "renderDistance:12\n")
 
 if __name__ == "__main__":
     unittest.main()

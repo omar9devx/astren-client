@@ -1,10 +1,12 @@
-"""Persistent configuration management for Obsidian Client with XDG Linux support, atomic saves, and legacy migration."""
+"""Persistent configuration management for Astren Client with XDG Linux support, atomic saves, and legacy migration."""
 
 from __future__ import annotations
 
 import copy
 import json
+from .fast_json import dumps as _fast_json_dumps, loads as _fast_json_loads
 import os
+import time
 import shutil
 import threading
 import tempfile
@@ -20,12 +22,15 @@ except ImportError:  # pragma: no cover - graceful fallback when psutil is absen
 
 _DATA_ROOT = get_app_data_root()
 _LEGACY_APP_DIRS = (
+    _DATA_ROOT / "ObsidianClient",
     _DATA_ROOT / "ObsidianLauncher",
+    _DATA_ROOT / "AstrenLauncher",
     _DATA_ROOT / "VixelLauncher",
     Path.home() / "ObsidianClient",
-    Path.home() / "ObsidianLauncher",
+    Path.home() / "AstrenClient",
+    Path.home() / "AstrenLauncher",
 )
-APP_DIR = _DATA_ROOT / "ObsidianClient"
+APP_DIR = _DATA_ROOT / "AstrenClient"
 
 CONFIG_PATH = APP_DIR / "config.json"
 MINECRAFT_DIR = APP_DIR / "minecraft"
@@ -246,6 +251,7 @@ FEATURED_CRACKED_SERVERS: list[dict[str, Any]] = [
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "first_run_completed": False,
+    "experimental_mode": False,
     "language": "en",  # Primary: English ('en'), Secondary: Arabic ('ar')
     "theme": "dark",   # Primary: Obsidian OLED Dark ('dark'), Secondary: Pearl Light ('light')
     "accent": "purple",
@@ -253,10 +259,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "accounts": [],
     "active_account_id": None,
     "selected_instance_id": "vanilla-latest",
-    "last_version": "",
+    "last_version": "26.4",
     "last_loader": "fabric",
     "quick_join_server": "",
-    "network": {"parallel_connections": 8},  # Optional host[:port] for instant server join on launch
+    "network": {"parallel_connections": 12},  # Optional host[:port] for instant server join on launch
     "servers": copy.deepcopy(DEFAULT_SERVERS),
     "skins": {
         "items": [],
@@ -271,12 +277,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "preferred_version": "auto",
         "jvm_args": "-XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=35 -XX:G1HeapRegionSize=16M",
     },
+    "fps_perf": {
+        "enabled": True,
+        "can_edit_mods": False,
+        "last_report": {},
+    },
     "optimization": {
-        "jvm_preset": "obsidian_ultra",  # 'obsidian_ultra', 'aikar', 'zgc', 'fps', 'extreme_fps', 'custom'
+        "jvm_preset": "astren_ultra",  # 'astren_ultra', 'astren_cloor', 'astren_lokey', 'astren_mini', 'aikar', 'zgc', 'fps', 'extreme_fps', 'custom'
         "process_priority": "normal",    # 'normal', 'high'
-        "parallel_downloads": 12,        # 2..16 concurrent workers
+        "parallel_downloads": 16,        # 2..16 concurrent workers
         "auto_tune_options": True,       # Apply safe FPS-oriented game defaults on launch.
-        "fast_gc_check_on_launch": True, # Fast small-heap GC check on every launch (fallback: obsidian_cloor).
+        "fast_gc_check_on_launch": True, # Fast small-heap GC check on every launch (fallback: astren_cloor).
         "disable_vsync": True,           # Allow disabling VSync in Linux GPU/WM env vars.
         "mute_minecraft_music": True,    # Mute menu/background music in options.txt on launch.
         "ultra_perf_enabled": False,
@@ -307,7 +318,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
 
 def ensure_directories() -> None:
-    """Create all required Obsidian Client directories, migrating legacy configs if present."""
+    """Create all required Astren Client directories, migrating legacy configs if present."""
     if not CONFIG_PATH.exists():
         for legacy in _LEGACY_APP_DIRS:
             if legacy != APP_DIR and (legacy / "config.json").exists():
@@ -352,9 +363,12 @@ def _normalize_config(data: dict[str, Any]) -> dict[str, Any]:
     opt = data.get("optimization")
     if not isinstance(opt, dict):
         opt = data["optimization"] = copy.deepcopy(DEFAULT_CONFIG["optimization"])
-    valid_presets = ("hyperdrive", "obsidian_ultra", "obsidian_cloor", "obsidian_lokey", "obsidian_mini", "obsidian_lite", "aikar", "zgc", "fps", "extreme_fps", "custom")
+    _legacy_preset_map = {"obsidian_ultra": "astren_ultra", "obsidian_mini": "astren_mini", "obsidian_lite": "astren_lite"}
+    if opt.get("jvm_preset") in _legacy_preset_map:
+        opt["jvm_preset"] = _legacy_preset_map[opt["jvm_preset"]]
+    valid_presets = ("hyperdrive", "astren_ultra", "astren_cloor", "astren_lokey", "astren_mini", "astren_lite", "aikar", "zgc", "fps", "extreme_fps", "custom")
     if opt.get("jvm_preset") not in valid_presets:
-        opt["jvm_preset"] = "obsidian_ultra"
+        opt["jvm_preset"] = "astren_ultra"
     opt["parallel_downloads"] = max(2, min(16, as_int(opt.get("parallel_downloads"), 12)))
     if opt.get("process_priority") not in ("normal", "high"):
         opt["process_priority"] = "normal"
@@ -374,7 +388,26 @@ def _normalize_config(data: dict[str, Any]) -> dict[str, Any]:
         net["parallel_connections"] = max(2, min(16, int(net.get("parallel_connections", 8))))
     except (TypeError, ValueError):
         net["parallel_connections"] = 8
+    # Migrate legacy Obsidian branding & disallowed vanilla loader in existing user configs
+    instances = data.get("instances")
+    if isinstance(instances, list):
+        for inst in instances:
+            if not isinstance(inst, dict):
+                continue
+            if str(inst.get("name") or "").strip().lower() == "obsidian default":
+                inst["name"] = "Astren Default"
+            if str(inst.get("loader") or "").strip().lower() == "vanilla":
+                inst["loader"] = "fabric"
+    skins = data.get("skins")
+    if isinstance(skins, list):
+        for sk in skins:
+            if isinstance(sk, dict) and str(sk.get("name") or "").strip() == "ObsidianHero":
+                sk["name"] = "AstrenHero"
     return data
+
+
+# Exact types returned by ConfigStore.get() without a defensive deepcopy.
+_IMMUTABLE_CONFIG_TYPES: tuple[type, ...] = (str, int, float, bool, type(None))
 
 
 class ConfigStore:
@@ -395,7 +428,7 @@ class ConfigStore:
         # I/O failures (e.g. permissions) must not be treated as corruption.
         try:
             text = self._path.read_text(encoding="utf-8")
-            raw = json.loads(text)
+            raw = _fast_json_loads(text)
             if not isinstance(raw, dict):
                 raise ValueError("Invalid config format")
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
@@ -407,7 +440,7 @@ class ConfigStore:
             good_path = self._path.with_suffix(".json.good")
             if good_path.exists():
                 try:
-                    good_raw = json.loads(good_path.read_text(encoding="utf-8"))
+                    good_raw = _fast_json_loads(good_path.read_text(encoding="utf-8"))
                     if isinstance(good_raw, dict):
                         recovered = self._transform_secrets(_normalize_config(_deep_merge(DEFAULT_CONFIG, good_raw)), protect=False)
                         self._apply_env_keys(recovered)
@@ -452,8 +485,8 @@ class ConfigStore:
     def _apply_env_keys(self, data: dict[str, Any]) -> None:
         """Populate empty API keys from environment variables or optional .env file."""
         env_map = {
-            "OBSIDIAN_CLIENT_MS_ID": ("api_keys", "microsoft_client_id"),
-            "OBSIDIAN_MS_CLIENT_ID": ("api_keys", "microsoft_client_id"),
+            "ASTREN_CLIENT_MS_ID": ("api_keys", "microsoft_client_id"),
+            "ASTREN_MS_CLIENT_ID": ("api_keys", "microsoft_client_id"),
             "CURSEFORGE_API_KEY": ("api_keys", "curseforge_api_key"),
             "MODRINTH_API_KEY": ("api_keys", "modrinth_api_key"),
         }
@@ -546,11 +579,14 @@ class ConfigStore:
     def _write_atomic(self, data: dict[str, Any]) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         persisted = self._transform_secrets(data, protect=True)
+        # Serialize once: the last-known-good mirror is written from this same
+        # text instead of being re-read from disk on every single save.
+        text = _fast_json_dumps(persisted, indent=True)
         tmp_path = None
         try:
             with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=self._path.parent, delete=False) as tmp:
                 tmp_path = Path(tmp.name)
-                json.dump(persisted, tmp, indent=2, ensure_ascii=False)
+                tmp.write(text)
                 tmp.flush()
                 try:
                     os.fsync(tmp.fileno())
@@ -561,18 +597,29 @@ class ConfigStore:
                     os.chmod(tmp_path, 0o600)
                 except OSError:
                     pass
-            os.replace(tmp_path, self._path)
+            def _safe_replace(src_p: Path, dst_p: Path) -> None:
+                # Windows Defender / OneDrive can briefly lock config.json; retry with short backoff
+                for attempt in range(5):
+                    try:
+                        os.replace(src_p, dst_p)
+                        return
+                    except PermissionError:
+                        if attempt == 4:
+                            raise
+                        time.sleep(0.015 * (2 ** attempt))
+
+            _safe_replace(tmp_path, self._path)
             # Maintain a last-known-good mirror for automatic crash/power-loss recovery
             try:
                 good_path = self._path.with_suffix(".json.good")
                 good_tmp = self._path.with_suffix(".json.good.tmp")
-                good_tmp.write_text(self._path.read_text(encoding="utf-8"), encoding="utf-8")
+                good_tmp.write_text(text, encoding="utf-8")
                 if os.name != "nt":
                     try:
                         os.chmod(good_tmp, 0o600)
                     except OSError:
                         pass
-                os.replace(good_tmp, good_path)
+                _safe_replace(good_tmp, good_path)
             except OSError:
                 pass
         finally:
@@ -591,6 +638,10 @@ class ConfigStore:
                     cur = cur[part]
                 else:
                     return default
+            # Scalars are immutable: handing them back directly skips a deepcopy
+            # on the hottest read path in the launcher.
+            if cur is None or type(cur) in _IMMUTABLE_CONFIG_TYPES:
+                return cur
             return copy.deepcopy(cur)
 
     def set(self, key_path: str, value: Any) -> dict[str, Any]:

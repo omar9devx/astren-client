@@ -1,8 +1,10 @@
-"""Obsidian Client — Single-Application Desktop Entry Point."""
+"""Astren Client — Single-Application Desktop Entry Point."""
 
 from __future__ import annotations
 
+import atexit
 import gc
+from collections import deque
 import json
 import os
 import shutil
@@ -47,32 +49,121 @@ def ensure_dependencies(auto_install: bool = True) -> list[str]:
         ("requests", "requests>=2.31.0"),
         ("PIL", "Pillow>=10.0.0"),
         ("psutil", "psutil>=5.9.0"),
-        ("minecraft_launcher_lib", "minecraft-launcher-lib>=6.5"),
         ("webview", "pywebview>=5.1"),
     ]
     missing = [pkg for mod, pkg in required if importlib.util.find_spec(mod) is None]
     if not missing or not auto_install or getattr(sys, "frozen", False):
         return missing
 
-    print(f"[Obsidian Client] Installing missing libraries automatically: {', '.join(missing)} ...", flush=True)
+    print(f"[Astren Client] Installing missing libraries automatically: {', '.join(missing)} ...", flush=True)
     base_cmd = [sys.executable, "-m", "pip", "install", "--quiet", *missing]
+    _pip_kwargs: dict[str, Any] = {"capture_output": True, "text": True, "timeout": 300}
+    if os.name == "nt":
+        _pip_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        res = subprocess.run(base_cmd, capture_output=True, text=True, timeout=300)
+        res = subprocess.run(base_cmd, **_pip_kwargs)
         if res.returncode != 0:
             # PEP 668 fallback (Debian/Ubuntu/Arch/Fedora system Python)
             subprocess.run(
                 [sys.executable, "-m", "pip", "install", "--user", "--break-system-packages", "--quiet", *missing],
-                capture_output=True,
-                text=True,
-                timeout=300,
+                **_pip_kwargs,
             )
     except Exception as exc:
-        print(f"[Obsidian Client] Auto-install warning: {exc}", flush=True)
+        print(f"[Astren Client] Auto-install warning: {exc}", flush=True)
     importlib.invalidate_caches()
     return [pkg for mod, pkg in required if importlib.util.find_spec(mod) is None]
 
 
+
+def _unblock_windows_zone_identifiers() -> None:
+    """Strip NTFS :Zone.Identifier (Mark of the Web) from bundled DLLs so .NET/pythonnet loads cleanly."""
+    if os.name != "nt" and not sys.platform.startswith("win"):
+        return
+    roots: list[Path] = []
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            roots.append(Path(meipass))
+        try:
+            roots.append(Path(sys.executable).resolve().parent)
+        except OSError:
+            pass
+    for root in roots:
+        for rel in (
+            "pythonnet/runtime",
+            "clr_loader/ffi/dlls",
+            "webview/lib",
+        ):
+            target = root / rel
+            if not target.is_dir():
+                continue
+            for dll in target.rglob("*.dll"):
+                try:
+                    os.remove(f"{dll}:Zone.Identifier")
+                except OSError:
+                    pass
+
+
+def _configure_windows_and_macos_runtime() -> None:
+    """Configure crisp Per-Monitor V2 DPI & Taskbar ID on Windows, and native Cocoa stability on macOS."""
+    if sys.platform.startswith("win") or os.name == "nt":
+        _unblock_windows_zone_identifiers()
+        os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--enable-gpu-rasterization --ignore-gpu-blocklist")
+        try:
+            import ctypes
+            try:
+                # Per-Monitor V2 DPI Awareness (-4) for sharp rendering on 125%-200% & 4K screens
+                ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+            except Exception:
+                try:
+                    ctypes.windll.shcore.SetProcessDpiAwareness(2)
+                except Exception:
+                    try:
+                        ctypes.windll.user32.SetProcessDPIAware()
+                    except Exception:
+                        pass
+            try:
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AstrenClient.Launcher.1.0")
+            except Exception:
+                pass
+        except Exception:
+            pass
+    elif sys.platform == "darwin":
+        os.environ.setdefault("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES")
+        os.environ.setdefault("NSAppSleepDisabled", "YES")
+        os.environ.setdefault("PYWEBVIEW_GUI", "cocoa")
+
+
+def _ensure_frozen_stdio() -> Path | None:
+    """Prevent NoneType stdout/stderr crashes in windowed frozen builds (Windows .exe / macOS .app)."""
+    if not getattr(sys, "frozen", False):
+        return None
+    if sys.stdout is not None and sys.stderr is not None:
+        return None
+    log_path: Path | None = None
+    try:
+        if sys.platform.startswith("win") or os.name == "nt":
+            root = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+        elif sys.platform == "darwin":
+            root = Path.home() / "Library" / "Application Support"
+        else:
+            root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+        log_dir = root / "AstrenClient"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = log_dir / "launcher-boot.log"
+        fh = open(log_path, "a", encoding="utf-8", errors="replace")
+    except Exception:
+        fh = open(os.devnull, "w", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = fh  # type: ignore[assignment]
+    if sys.stderr is None:
+        sys.stderr = fh  # type: ignore[assignment]
+    return log_path
+
+
 _configure_linux_graphics_env()
+_configure_windows_and_macos_runtime()
+_BOOT_LOG_PATH = _ensure_frozen_stdio()
 
 try:
     import psutil
@@ -87,6 +178,7 @@ except ImportError:  # pragma: no cover
 from launcher import __app_name__, __version__
 from launcher.discord_rpc import DiscordRPCManager
 from launcher.updater import apply_launcher_update as _apply_updater, check_for_launcher_update as _check_updater
+from launcher.horizon_runtime import HORIZON_LOADER_ID, search_horizon_mods
 from launcher.apis import (
     FPS_BOOST_SUITE,
     check_api_health,
@@ -99,7 +191,7 @@ from launcher.auth import AuthManager
 from launcher.config import ACCENT_COLORS, APP_DIR, DEFAULT_SYSTEM_RAM_MB, MINECRAFT_DIR, SKINS_DIR, ConfigStore
 from launcher.download_manager import DownloadCancelledError
 from launcher.engine import LauncherEngine
-from launcher.rust_bridge import ensure_rust_core_ready, get_rust_core_status
+from launcher.rust_bridge import ensure_rust_core_ready, get_rust_core_status, warm_rust_daemon
 from launcher.i18n import get_translations
 from launcher.java_manager import JavaManager
 from launcher.hardware_tuner import compute_tier_profile, detect_hardware_profile
@@ -121,8 +213,17 @@ def _open_path_native(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path)])
 
 
+_SENSITIVE_ACCOUNT_SUBSTRINGS: tuple[str, ...] = (
+    "token", "secret", "password", "cookie", "credential", "private_key", "auth_key",
+)
+
+
 def _public_account(account: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in account.items() if k not in ("access_token", "refresh_token")}
+    return {
+        k: v
+        for k, v in account.items()
+        if not any(s in str(k).lower() for s in _SENSITIVE_ACCOUNT_SUBSTRINGS)
+    }
 
 
 def _public_config(config: dict[str, Any]) -> dict[str, Any]:
@@ -172,13 +273,21 @@ class LauncherBridge:
         self._window: Any = None
         self._auth_popup: Any = None
         self._log_lock = threading.Lock()
-        self._log_history: list[dict[str, str]] = []
-        self._rpc = DiscordRPCManager(app_version=__version__)
+        self._log_history: deque[dict[str, str]] = deque(maxlen=500)
+        # Game logs arrive in bursts; batching keeps WebView IPC at a handful of
+        # calls per second instead of one blocking evaluate_js per log line.
+        self._log_batch: list[dict[str, str]] = []
+        self._log_flush_timer: threading.Timer | None = None
+        self._log_flush_delay = 0.15
+        self._rpc = DiscordRPCManager(
+            client_id=str(self._config.get("discord_client_id", "") or ""),
+            app_version=__version__,
+        )
         self._rpc.configure(
             enabled=bool(self._config.get("discord_rpc", True)),
             show_server=bool(self._config.get("discord_rpc_show_server", True)),
         )
-        self._rpc.update_async(phase="launcher")
+        atexit.register(self._rpc.close)
         self._engine = LauncherEngine(
             self._config,
             self._auth,
@@ -186,13 +295,65 @@ class LauncherBridge:
             skins=self._skins,
             emit=self._emit_event,
         )
+
+        # Defer non-blocking startup tasks (FPS-PERF scan + Discord RPC) until after engine init
+        def _start_fps_perf_boot_scan() -> None:
+            try:
+                from launcher.fps_perf import run_fps_perf_startup_scan
+                inst = self._engine.get_active_instance()
+                gdir = Path(inst.get("game_dir") or MINECRAFT_DIR)
+                run_fps_perf_startup_scan(self._config, game_dir=gdir)
+            except Exception:
+                pass
+
+        def _deferred_rpc_boot() -> None:
+            try:
+                self._sync_launcher_rpc(phase="launcher")
+                if hasattr(self._rpc, "start_heartbeat"):
+                    self._rpc.start_heartbeat(interval_sec=15.0)
+            except Exception:
+                pass
+
+        threading.Thread(target=_start_fps_perf_boot_scan, name="astren-fps-perf", daemon=True).start()
+        _rpc_timer = threading.Timer(0.8, _deferred_rpc_boot)
+        _rpc_timer.daemon = True
+        _rpc_timer.start()
         self._emit_event(
             "log",
             {
-                "message": f"Obsidian Client {__version__} initialized — Multi-Mirror Parallel Installer ready.",
+                "message": f"Astren Client {__version__} initialized — Multi-Mirror Parallel Installer ready.",
                 "level": "info",
             },
         )
+
+    def _rpc_context(self, mc_version: str = "", loader: str = "") -> dict[str, Any]:
+        inst = self._engine.get_active_instance() if hasattr(self, "_engine") else {}
+        acc = self._auth.get_active_account() or {}
+        try:
+            mods_n = sum(1 for m in self._engine.list_instance_mods() if m.get("enabled"))
+        except Exception:
+            mods_n = 0
+        return {
+            "mc_version": str(mc_version or inst.get("mc_version") or self._config.get("last_version", "")),
+            "loader": str(loader or inst.get("loader") or self._config.get("last_loader", "fabric")),
+            "username": str(acc.get("username") or ""),
+            "mod_count": mods_n,
+            "preset": str(self._config.get("performance.preset", "") or ""),
+            "profile_name": str(inst.get("name") or ""),
+        }
+
+    def _sync_launcher_rpc(self, *, phase: str = "launcher", reset_timer: bool = False, **extra: Any) -> None:
+        if getattr(self, "_rpc", None) is None:
+            return
+        try:
+            ctx = self._rpc_context(
+                mc_version=str(extra.pop("mc_version", "") or ""),
+                loader=str(extra.pop("loader", "") or ""),
+            )
+            ctx.update(extra)
+            self._rpc.update_async(phase=phase, reset_timer=reset_timer, **ctx)
+        except Exception:
+            pass
 
     def attach_window(self, window: Any) -> None:
         self._window = window
@@ -224,14 +385,13 @@ class LauncherBridge:
         # 2) Try native CLI clipboard tools
         if os.name == "nt":
             try:
-                subprocess.run(["clip"], input=val.encode("utf-16le"), check=True, timeout=3)
+                subprocess.run(["clip"], input=val.encode("utf-16le"), check=True, timeout=3, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 return {"ok": True, "method": "clip"}
             except Exception:
                 pass
         else:
             for cmd in (
                 (["pbcopy"] if sys.platform == "darwin" else ["wl-copy"]),
-                ["wl-copy"],
                 ["xclip", "-selection", "clipboard"],
                 ["xsel", "--clipboard", "--input"],
             ):
@@ -254,13 +414,13 @@ class LauncherBridge:
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
-    def _emit_event(self, event_name: str, payload: dict[str, Any]) -> None:
-        if event_name == "game_server_changed" and hasattr(self, "_discord_rpc"):
+    def _emit_event(self, event_name: str, payload: dict[str, Any] | list[Any]) -> None:
+        if event_name == "game_server_changed" and self._rpc is not None:
             try:
                 inst = self._engine.get_active_instance()
                 acc = self._auth.get_active_account() or {}
                 mods_n = len([m for m in self._engine.list_instance_mods() if m.get("enabled")])
-                self._discord_rpc.update_async(
+                self._rpc.update_async(
                     phase="playing",
                     mc_version=str(inst.get("mc_version") or self._config.get("last_version", "")),
                     loader=str(inst.get("loader") or self._config.get("last_loader", "fabric")),
@@ -272,16 +432,20 @@ class LauncherBridge:
             except Exception:
                 pass
         if event_name == "log":
-            ts = time.strftime("%H:%M:%S")
             entry = {
-                "timestamp": ts,
+                "timestamp": time.strftime("%H:%M:%S"),
                 "message": str(payload.get("message") or ""),
                 "level": str(payload.get("level") or "info"),
             }
             with self._log_lock:
                 self._log_history.append(entry)
-                if len(self._log_history) > 500:
-                    self._log_history = self._log_history[-500:]
+                self._log_batch.append(entry)
+                if self._log_flush_timer is None:
+                    timer = threading.Timer(self._log_flush_delay, self._flush_log_batch)
+                    timer.daemon = True
+                    self._log_flush_timer = timer
+                    timer.start()
+            return
         if not self._window:
             return
         try:
@@ -291,6 +455,15 @@ class LauncherBridge:
             )
         except Exception:
             pass
+
+    def _flush_log_batch(self) -> None:
+        """Deliver every buffered console line in a single WebView IPC call."""
+        with self._log_lock:
+            self._log_flush_timer = None
+            batch, self._log_batch = self._log_batch, []
+        if not batch:
+            return
+        self._emit_event("logs_batch", batch)
 
     # --- Bootstrap & Config Persistence ---
     def get_bootstrap_state(self) -> dict[str, Any]:
@@ -354,7 +527,7 @@ class LauncherBridge:
         })
         self._rpc.configure(enabled=bool(enabled), show_server=bool(show_server))
         if enabled:
-            self._rpc.update_async(phase="launcher")
+            self._sync_launcher_rpc(phase="launcher")
         return self._rpc.get_status()
 
     def check_launcher_updates(self) -> dict[str, Any]:
@@ -396,12 +569,20 @@ class LauncherBridge:
             finally:
                 self._ultra_perf_running = False
 
-        threading.Thread(target=_worker, name="obsidian-ultra-perf", daemon=True).start()
+        threading.Thread(target=_worker, name="astren-ultra-perf", daemon=True).start()
         return {"ok": True, "started": True}
 
     def disable_ultra_perf(self) -> dict[str, Any]:
+        restored = False
+        try:
+            from launcher.ultra_perf import restore_ultra_perf_snapshot
+            inst = self._engine.get_active_instance()
+            gdir = Path(inst.get("game_dir") or MINECRAFT_DIR)
+            restored = restore_ultra_perf_snapshot(gdir, self._config)
+        except Exception:
+            restored = False
         self._config.set("optimization.ultra_perf_enabled", False)
-        return {"ok": True, "enabled": False}
+        return {"ok": True, "enabled": False, "restored_snapshot": restored}
 
     def open_youtube(self) -> dict[str, Any]:
         url = "https://www.youtube.com/channel/UCM0wzyjbR_Nl8CRGimtFFjQ"
@@ -437,7 +618,9 @@ class LauncherBridge:
         return self._engine.create_instance(name, mc_version, loader)
 
     def select_instance(self, instance_id: str) -> dict[str, Any]:
-        return self._engine.select_instance(instance_id)
+        res = self._engine.select_instance(instance_id)
+        self._sync_launcher_rpc(phase="launcher")
+        return res
 
     def update_instance(self, instance_id: str, mc_version: str = "", loader: str = "") -> dict[str, Any]:
         return self._engine.update_instance(instance_id, mc_version=mc_version or None, loader=loader or None)
@@ -539,7 +722,7 @@ class LauncherBridge:
             return res
         q = (query or "").strip().lower()
         catalog = [
-            {"id": "launch", "label": "🚀 Launch Obsidian Client (Ctrl+Enter)", "kw": "play start run game launch"},
+            {"id": "launch", "label": "🚀 Launch Astren Client (Ctrl+Enter)", "kw": "play start run game launch"},
             {"id": "mods", "label": "🧩 Browse & Install Mods (Alt+2)", "kw": "mods modrinth curseforge jar sodium iris"},
             {"id": "import_jar", "label": "➕ Import Local Mod (.jar)", "kw": "import add local jar mod file"},
             {"id": "open_mods", "label": "📂 Open Active Mods Folder", "kw": "folder mods directory files"},
@@ -581,18 +764,14 @@ class LauncherBridge:
 
     # --- Launch & Kill ---
     def launch_game(self, mc_version: str = "", loader: str = "fabric", server_address: str = "") -> dict[str, Any]:
-        inst = self._engine.get_active_instance()
-        rpc_ver = mc_version or inst.get("mc_version", "")
-        rpc_loader = loader or inst.get("loader", "fabric")
-        acc = self._auth.get_active_account() or {}
-        rpc_user = str(acc.get("username") or "")
-        self._rpc.update_async(phase="launching", mc_version=rpc_ver, loader=rpc_loader, server=server_address, username=rpc_user)
+        rpc_ctx = self._rpc_context(mc_version=mc_version, loader=loader)
+        self._rpc.update_async(phase="launching", server=server_address, **rpc_ctx)
 
         is_fs_launch = bool(self._config.get("game.fullscreen", False))
 
         def _on_start() -> None:
             gc.collect()
-            self._rpc.update_async(phase="playing", mc_version=rpc_ver, loader=rpc_loader, server=server_address, username=rpc_user, reset_timer=True)
+            self._rpc.update_async(phase="playing", server=server_address, reset_timer=True, **rpc_ctx)
             if self._window:
                 try:
                     if self._config.get("game.close_launcher_on_start", False):
@@ -603,7 +782,7 @@ class LauncherBridge:
                     pass
 
         def _on_exit(_code: int) -> None:
-            self._rpc.update_async(phase="launcher", mc_version=rpc_ver, loader=rpc_loader, reset_timer=True)
+            self._rpc.update_async(phase="launcher", server="", reset_timer=True, **rpc_ctx)
             if self._window:
                 try:
                     if self._config.get("game.close_launcher_on_start", False):
@@ -643,6 +822,9 @@ class LauncherBridge:
         return self._engine.kill_game()
 
     # --- Mods & Modpacks (Modrinth & CurseForge) ---
+    def get_horizon_status(self) -> dict[str, Any]:
+        return self._engine.get_horizon_status()
+
     def search_modpacks(
         self,
         source: str = "modrinth",
@@ -654,6 +836,16 @@ class LauncherBridge:
         category: str = "all",
         sort_by: str = "downloads",
     ) -> dict[str, Any]:
+        active_inst = self._engine.get_active_instance()
+        active_loader = str(active_inst.get("loader") or "").strip().lower()
+        if source == HORIZON_LOADER_ID or active_loader == HORIZON_LOADER_ID:
+            return search_horizon_mods(
+                query=query,
+                project_type=project_type,
+                category=category,
+                sort_by=sort_by,
+                offset=offset,
+            )
         if source == "curseforge":
             cf_key = self._config.get("api_keys.curseforge_api_key", "")
             return search_curseforge_modpacks(
@@ -725,6 +917,19 @@ class LauncherBridge:
         def run() -> None:
             try:
                 ptype = (project_type or "").lower()
+                if source == HORIZON_LOADER_ID:
+                    hz_res = self._engine.install_horizon_mod_for_active_instance(
+                        project_id,
+                        title,
+                        download_url,
+                        filename,
+                        project_type=ptype or "mod",
+                    )
+                    if ptype in ("resourcepack", "shader"):
+                        self._emit_event("content_installed", {"ok": True, **hz_res})
+                    else:
+                        self._emit_event("mod_installed", {"ok": True, "mod": hz_res})
+                    return
                 if ptype in ("resourcepack", "shader"):
                     info = self._engine.install_pack_from_url(ptype, title, download_url, filename)
                     self._emit_event("content_installed", {"ok": True, **info})
@@ -811,12 +1016,12 @@ class LauncherBridge:
         if info.get("auth_provider") == "live" and self._window is not None and webview is not None:
             completed = {"done": False}
             popup = webview.create_window(
-                "Sign in with Microsoft — Obsidian Client",
+                "Sign in with Microsoft — Astren Client",
                 url=info["login_url"],
                 width=520,
                 height=700,
                 resizable=True,
-                background_color="#050508",
+                background_color="#0a0c12",
             )
             self._auth_popup = popup
 
@@ -953,15 +1158,15 @@ class LauncherBridge:
     def install_skin_mod_addon(self) -> dict[str, Any]:
         inst = self._engine.get_active_instance()
         if inst.get("source") in ("modrinth", "curseforge"):
-            mc_ver = inst.get("mc_version") or self._config.get("last_version") or "1.21.4"
+            mc_ver = inst.get("mc_version") or self._config.get("last_version") or "26.4"
             loader = inst.get("loader") or "fabric"
             game_dir = Path(inst.get("game_dir") or MINECRAFT_DIR)
         elif inst.get("id") != "vanilla-latest":
-            mc_ver = inst.get("mc_version") or self._config.get("last_version") or "1.21.4"
+            mc_ver = inst.get("mc_version") or self._config.get("last_version") or "26.4"
             loader = inst.get("loader") or self._config.get("last_loader") or "fabric"
             game_dir = Path(inst.get("game_dir") or MINECRAFT_DIR)
         else:
-            mc_ver = self._config.get("last_version") or "1.21.4"
+            mc_ver = self._config.get("last_version") or "26.4"
             loader = self._config.get("last_loader") or "vanilla"
             game_dir = MINECRAFT_DIR
         return self._skins.install_customskinloader_addon(game_dir, mc_ver, loader)
@@ -1034,6 +1239,17 @@ class LauncherBridge:
         from launcher.fps_optimizer import apply_tier_game_options
         opt_res = apply_tier_game_options(self._engine._active_game_dir(), profile)
         return {"profile": profile, "config": updated, "options": opt_res}
+
+    def heal_dynamic_fps_config(self) -> dict[str, Any]:
+        """Repair a stale config/dynamic_fps.json (PowerState.HIDDEN -> INVISIBLE) for the active instance."""
+        from launcher.fps_optimizer import migrate_dynamic_fps_power_states
+
+        try:
+            game_dir = self._engine._active_game_dir()
+            migrated = migrate_dynamic_fps_power_states(Path(game_dir) / "config")
+            return {"ok": True, "migrated": migrated}
+        except Exception as exc:  # pragma: no cover - defensive
+            return {"ok": False, "migrated": False, "error": str(exc)}
 
     def auto_tune_ram(self) -> dict[str, Any]:
         """Compute and apply optimal Minecraft RAM allocation based on host memory."""
@@ -1197,7 +1413,7 @@ class LauncherBridge:
         return self._engine.export_profile_archive(instance_id)
 
     def pick_and_import_profile(self) -> dict[str, Any]:
-        path = self._pick_single_file(("Obsidian Profile (*.obsprofile.zip;*.zip)", "All Files (*.*)"))
+        path = self._pick_single_file(("Astren Profile (*.obsprofile.zip;*.zip)", "All Files (*.*)"))
         if not path:
             return {"cancelled": True}
         return {"cancelled": False, **self._engine.import_profile_archive(path)}
@@ -1235,11 +1451,11 @@ class LauncherBridge:
             "detail": f"System Free: {free_mb} MB / Total: {stats.get('total_ram_mb', 0)} MB",
         })
 
-        preset = str(self._config.get("optimization.jvm_preset", "obsidian_ultra"))
+        preset = str(self._config.get("optimization.jvm_preset", "astren_ultra"))
         from launcher.fps_optimizer import build_optimized_jvm_args, probe_java_runtime, validate_and_filter_jvm_flags
         from launcher.ultra_perf import _resolve_java_binary_for_probe, detect_and_clean_duplicate_mod_jars
         _inst_pre = self._engine.get_active_instance()
-        _mc_ver = str(_inst_pre.get("mc_version") or self._config.get("last_version") or "1.21.4")
+        _mc_ver = str(_inst_pre.get("mc_version") or self._config.get("last_version") or "26.4")
         _java_bin = _resolve_java_binary_for_probe(self._engine, _mc_ver)
         _jp = probe_java_runtime(_java_bin)
         if _jp.get("available"):
@@ -1304,18 +1520,120 @@ class LauncherBridge:
         checks.append({
             "id": "profile",
             "status": "ok",
-            "title": f"Active Profile: {inst.get('name', 'Obsidian Default')}",
+            "title": f"Active Profile: {inst.get('name', 'Astren Default')}",
             "detail": f"MC {inst.get('mc_version') or self._config.get('last_version', 'Latest')} • {inst.get('loader', 'vanilla').upper()} • {enabled_mods} active mods",
         })
 
         overall = "warn" if any(c["status"] == "warn" for c in checks) else "ok"
         return {"overall": overall, "checks": checks}
 
+    def _shifter_context(self) -> tuple[Path, str, str]:
+        inst = self._engine.get_active_instance()
+        from launcher.config import MINECRAFT_DIR
+        game_dir = Path(inst.get("game_dir") or MINECRAFT_DIR)
+        mc_ver = str(inst.get("mc_version") or self._config.get("last_version", "26.4"))
+        loader = str(inst.get("loader") or self._config.get("last_loader", "fabric"))
+        return game_dir, mc_ver, loader
+
     def get_shift_gui_config(self) -> dict[str, Any]:
-        return {"enabled": False, "locked": True, "modules": {}, "error": "Shift GUI is disabled in Obsidian Client v2.4 FPS release."}
+        from launcher.shifter_manager import (
+            get_shifter_catalog,
+            get_shifter_support,
+            load_shifter_config,
+            resolve_shifter_jar,
+        )
+        game_dir, mc_ver, loader = self._shifter_context()
+        cfg = load_shifter_config(game_dir)
+        support = get_shifter_support(mc_ver, loader)
+        jar = resolve_shifter_jar(mc_ver, loader)
+        return {
+            **cfg,
+            "locked": False,
+            "support": support,
+            "jar_available": jar is not None,
+            "jar_name": jar.name if jar is not None else "",
+            "catalog": get_shifter_catalog(),
+            "instance_mc": mc_ver,
+            "instance_loader": loader,
+        }
 
     def save_shift_gui_config(self, cfg: dict[str, Any]) -> dict[str, Any]:
-        return {"ok": False, "enabled": False, "locked": True, "error": "Shift GUI is disabled in Obsidian Client v2.4 FPS release."}
+        from launcher.shifter_manager import save_shifter_config
+        game_dir, _, _ = self._shifter_context()
+        saved = save_shifter_config(game_dir, cfg if isinstance(cfg, dict) else {})
+        if isinstance(cfg, dict) and "enabled" in cfg:
+            self._config.set("shifter.enabled", bool(saved["enabled"]))
+        return {"ok": True, "locked": False, "config": saved}
+
+    def apply_shift_gui_preset(self, preset_name: str) -> dict[str, Any]:
+        from launcher.shifter_manager import apply_shifter_preset
+        game_dir, _, _ = self._shifter_context()
+        saved = apply_shifter_preset(game_dir, str(preset_name or "pvp"))
+        return {"ok": True, "config": saved}
+
+    def reset_shift_gui_layout(self) -> dict[str, Any]:
+        from launcher.shifter_manager import reset_shifter_layout
+        game_dir, _, _ = self._shifter_context()
+        saved = reset_shifter_layout(game_dir)
+        return {"ok": True, "config": saved}
+
+    def export_shift_gui_profile(self) -> dict[str, Any]:
+        from launcher.shifter_manager import export_shifter_profile
+        game_dir, _, _ = self._shifter_context()
+        return {"ok": True, "json": export_shifter_profile(game_dir)}
+
+    def import_shift_gui_profile(self, json_text: str) -> dict[str, Any]:
+        from launcher.shifter_manager import import_shifter_profile
+        game_dir, _, _ = self._shifter_context()
+        saved = import_shifter_profile(game_dir, json_text)
+        return {"ok": True, "config": saved}
+
+    def get_fps_perf_status(self) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "enabled": bool(self._config.get("fps_perf.enabled", True)),
+            "can_edit_mods": bool(self._config.get("fps_perf.can_edit_mods", False)),
+            "report": self._config.get("fps_perf.last_report") or {},
+        }
+
+    def set_fps_perf_settings(self, enabled: bool = True, can_edit_mods: bool = False) -> dict[str, Any]:
+        self._config.set("fps_perf.enabled", bool(enabled))
+        self._config.set("fps_perf.can_edit_mods", bool(can_edit_mods))
+        return self.get_fps_perf_status()
+
+    def run_fps_perf_now(self) -> dict[str, Any]:
+        from launcher.fps_perf import run_fps_perf_startup_scan
+        game_dir, _, _ = self._shifter_context()
+        return run_fps_perf_startup_scan(self._config, game_dir=game_dir, force=True)
+
+    def get_mize_config(self) -> dict[str, Any]:
+        from launcher.mize_manager import get_mize_status, load_mize_config, resolve_mize_jar
+        game_dir, mc_ver, loader = self._shifter_context()
+        status = get_mize_status(game_dir)
+        cfg = load_mize_config(game_dir)
+        jar = resolve_mize_jar(mc_ver, loader)
+        return {
+            **status,
+            "config": cfg,
+            "jar_available": jar is not None,
+            "jar_name": jar.name if jar is not None else "",
+            "instance_mc": mc_ver,
+            "instance_loader": loader,
+        }
+
+    def save_mize_config(self, cfg: dict[str, Any]) -> dict[str, Any]:
+        from launcher.mize_manager import get_mize_status, save_mize_config
+        game_dir, _, _ = self._shifter_context()
+        saved = save_mize_config(game_dir, cfg if isinstance(cfg, dict) else {})
+        if isinstance(cfg, dict) and "enabled" in cfg:
+            self._config.set("mize.enabled", bool(saved["enabled"]))
+        return {"ok": True, "config": saved, "status": get_mize_status(game_dir)}
+
+    def apply_mize_preset(self, preset_id: str) -> dict[str, Any]:
+        from launcher.mize_manager import apply_mize_preset, get_mize_status
+        game_dir, _, _ = self._shifter_context()
+        saved = apply_mize_preset(game_dir, str(preset_id or "balanced"))
+        return {"ok": True, "config": saved, "status": get_mize_status(game_dir)}
 
     def install_desktop_shortcut(self) -> dict[str, Any]:
         return self._engine.install_desktop_shortcut()
@@ -1326,12 +1644,12 @@ def _patch_pywebview_qt_pyside6() -> None:
     try:
         from PySide6.QtWebEngineCore import QWebEnginePage  # type: ignore[import-not-found]
         _orig_set_perm = QWebEnginePage.setFeaturePermission
-        if not getattr(_orig_set_perm, "_obsidian_patched", False):
+        if not getattr(_orig_set_perm, "_astren_patched", False):
             def _safe_set_feature_permission(self: Any, security_origin: Any, feature: Any, policy: Any) -> Any:
                 if isinstance(policy, int):
                     policy = QWebEnginePage.PermissionPolicy(policy)
                 return _orig_set_perm(self, security_origin, feature, policy)
-            _safe_set_feature_permission._obsidian_patched = True  # type: ignore[attr-defined]
+            _safe_set_feature_permission._astren_patched = True  # type: ignore[attr-defined]
             QWebEnginePage.setFeaturePermission = _safe_set_feature_permission  # type: ignore[method-assign]
     except Exception:
         pass
@@ -1350,7 +1668,116 @@ def _patch_pywebview_qt_pyside6() -> None:
         pass
 
 
+def _show_fatal_startup_dialog(title: str, message: str) -> None:
+    """Show a native OS alert when a frozen windowed build hits a fatal startup error."""
+    if sys.platform.startswith("win") or os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, str(message), str(title), 0x10)
+            return
+        except Exception:
+            pass
+    elif sys.platform == "darwin" and shutil.which("osascript"):
+        try:
+            safe_t = str(title).replace("\\", "\\\\").replace('"', '\\"')
+            safe_m = str(message).replace("\\", "\\\\").replace('"', '\\"')
+            subprocess.run(
+                ["osascript", "-e", f'display alert "{safe_t}" message "{safe_m}" as critical'],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+            )
+            return
+        except Exception:
+            pass
+
+
+def run_smoke_test() -> int:
+    """Headless startup self-check for CI & release verification on Windows, macOS, and Linux."""
+    report: dict[str, Any] = {
+        "ok": False,
+        "version": __version__,
+        "platform": sys.platform,
+        "frozen": bool(getattr(sys, "frozen", False)),
+        "checks": {},
+    }
+    try:
+        index_html = _resource_path("ui/index.html")
+        app_js = _resource_path("ui/app.js")
+        if not index_html.is_file() or not app_js.is_file():
+            raise FileNotFoundError(f"Missing UI assets: {index_html} / {app_js}")
+        report["checks"]["ui_assets"] = "ok"
+
+        import importlib
+        import importlib.util
+
+        def _has_mod(name: str) -> bool:
+            try:
+                return importlib.util.find_spec(name) is not None
+            except (ModuleNotFoundError, ValueError):
+                return False
+
+        if is_windows():
+            if not _has_mod("webview"):
+                raise ImportError("webview module not bundled in Windows build")
+            win_backends = [
+                m for m in ("webview.platforms.edgechromium", "webview.platforms.winforms")
+                if _has_mod(m)
+            ]
+            if not win_backends:
+                raise ImportError("No Windows pywebview backend (edgechromium/winforms) found")
+            report["checks"]["webview_backends"] = win_backends
+        elif is_macos():
+            if not _has_mod("webview"):
+                raise ImportError("webview module not bundled in macOS build")
+            if not _has_mod("webview.platforms.cocoa"):
+                raise ImportError("webview.platforms.cocoa missing in macOS build")
+            importlib.import_module("objc")
+            importlib.import_module("Foundation")
+            importlib.import_module("WebKit")
+            report["checks"]["webview_backends"] = ["cocoa"]
+        else:
+            report["checks"]["webview_backends"] = [
+                m for m in ("webview.platforms.gtk", "webview.platforms.qt")
+                if _has_mod(m)
+            ]
+
+        bridge = LauncherBridge()
+        try:
+            hw = detect_hardware_profile(total_ram_mb=DEFAULT_SYSTEM_RAM_MB)
+            plat = detect_platform_info()
+            rust = get_rust_core_status()
+            shifter = bridge.get_shift_gui_config()
+            report["checks"]["hardware_tier"] = hw.get("detected_tier", "unknown")
+            report["checks"]["os_name"] = plat.get("os", sys.platform)
+            report["checks"]["rust_core"] = bool(rust.get("available"))
+            report["checks"]["shifter_modules"] = len(shifter.get("modules") or {})
+        finally:
+            try:
+                bridge._rpc.close()
+            except Exception:
+                pass
+        report["ok"] = True
+        if sys.stdout is not None:
+            print(json.dumps(report, ensure_ascii=False), flush=True)
+        return 0
+    except Exception as exc:
+        report["error"] = f"{type(exc).__name__}: {exc}"
+        report["traceback"] = traceback.format_exc()
+        try:
+            _boot_log = get_app_dir() / "launcher-boot.log"
+            _boot_log.parent.mkdir(parents=True, exist_ok=True)
+            _boot_log.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+        if sys.stderr is not None:
+            print(json.dumps(report, ensure_ascii=False), file=sys.stderr, flush=True)
+        return 1
+
+
 def main() -> None:
+    if "--smoke-test" in sys.argv[1:]:
+        raise SystemExit(run_smoke_test())
     still_missing = ensure_dependencies(auto_install=True)
     global webview, psutil
     if webview is None:
@@ -1366,15 +1793,24 @@ def main() -> None:
         except ImportError:
             pass
     if still_missing:
-        print(f"[Obsidian Client] Warning: could not auto-install: {', '.join(still_missing)}", flush=True)
+        print(f"[Astren Client] Warning: could not auto-install: {', '.join(still_missing)}", flush=True)
     if webview is None:
         hint = (
             "On Linux run ./install_linux.sh (installs PyGObject/WebKitGTK or PyQt6 + requirements.txt)."
             if is_linux()
             else "Install via: pip install -r requirements.txt"
         )
-        raise RuntimeError(f"pywebview is required to launch Obsidian Client. {hint}")
-    bridge = LauncherBridge()
+        msg = f"pywebview is required to launch Astren Client. {hint}"
+        if getattr(sys, "frozen", False):
+            _show_fatal_startup_dialog("Astren Client — Startup Error", msg)
+        raise RuntimeError(msg)
+    gc.disable()
+    try:
+        bridge = LauncherBridge()
+    finally:
+        gc.enable()
+    # Pre-warm persistent astren-core Rust daemon immediately on a background thread (<1ms first RPC)
+    threading.Thread(target=warm_rust_daemon, name="AstrenRustWarm", daemon=True).start()
     def _prewarm_caches() -> None:
         try:
             from launcher.apis import fetch_mojang_versions, fetch_adoptium_available_releases
@@ -1382,21 +1818,26 @@ def main() -> None:
             fetch_adoptium_available_releases(force_refresh=False)
         except Exception:
             pass
-    threading.Thread(target=_prewarm_caches, daemon=True).start()
-    threading.Thread(
-        target=ensure_rust_core_ready,
+    _prewarm_timer = threading.Timer(0.8, _prewarm_caches)
+    _prewarm_timer.daemon = True
+    _prewarm_timer.start()
+    _rust_timer = threading.Timer(
+        1.5,
+        ensure_rust_core_ready,
         kwargs={"auto_install": False, "log_cb": lambda m: print(m, flush=True)},
-        daemon=True,
-    ).start()
+    )
+    _rust_timer.daemon = True
+    _rust_timer.start()
     index_html = _resource_path("ui/index.html")
-    icon_rel = "ui/icons/obsidian.ico" if is_windows() else "ui/icons/obsidian-256.png"
+    icon_rel = "ui/icons/astren.ico" if is_windows() else "ui/icons/astren-256.png"
     icon_path = _resource_path(icon_rel)
     if not icon_path.exists():
-        icon_path = _resource_path("ui/icons/obsidian-64.png")
+        icon_path = _resource_path("ui/icons/astren-64.png")
 
-    _patch_pywebview_qt_pyside6()
+    if is_linux():
+        _patch_pywebview_qt_pyside6()
     window = webview.create_window(
-        "Obsidian Client",
+        "Astren Client",
         url=index_html.as_uri(),
         js_api=bridge,
         width=1320,
@@ -1407,13 +1848,33 @@ def main() -> None:
     bridge.attach_window(window)
 
     start_kwargs: dict[str, Any] = {"debug": False}
-    if icon_path.exists():
+    if icon_path.exists() and not is_macos():
         start_kwargs["icon"] = str(icon_path)
+    if is_windows():
+        start_kwargs["gui"] = "edgechromium"
+    elif is_macos():
+        start_kwargs["gui"] = "cocoa"
     try:
         webview.start(**start_kwargs)
-    except TypeError:
-        # Older pywebview builds on some Linux distros may not accept `icon`
-        webview.start(debug=False)
+    except Exception as first_err:
+        # Fallback if `icon` is unsupported on older pywebview or Edge WebView2 is absent on Windows
+        try:
+            webview.start(debug=False)
+        except Exception as final_err:
+            tb = traceback.format_exc()
+            print(f"[Astren Client] Fatal webview startup error: {first_err} / {final_err}\n{tb}", file=sys.stderr, flush=True)
+            if getattr(sys, "frozen", False):
+                log_hint = f"\nLog: {_BOOT_LOG_PATH}" if _BOOT_LOG_PATH else ""
+                extra_hint = (
+                    "\nInstall Microsoft Edge WebView2 Runtime: https://developer.microsoft.com/en-us/microsoft-edge/webview2/"
+                    if is_windows()
+                    else ""
+                )
+                _show_fatal_startup_dialog(
+                    "Astren Client — Launch Failed",
+                    f"Could not start the native window ({final_err}).{extra_hint}{log_hint}",
+                )
+            raise
 
 
 if __name__ == "__main__":

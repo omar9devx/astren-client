@@ -1,11 +1,11 @@
 # UTF-8
 #
-# Windows PE VersionInfo metadata for Obsidian Client v2.4.0
+# Windows PE VersionInfo metadata for Astren Client v1.0.0
 # Helps Windows Explorer, SmartScreen, and antivirus engines identify the binary cleanly.
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(2, 4, 0, 0),
-    prodvers=(2, 4, 0, 0),
+    filevers=(1, 0, 0, 0),
+    prodvers=(1, 0, 0, 0),
     mask=0x3F,
     flags=0x0,
     OS=0x40004,
@@ -19,15 +19,15 @@ VSVersionInfo(
         StringTable(
           '040904B0',
           [
-            StringStruct('CompanyName', 'Obsidian Client'),
-            StringStruct('FileDescription', 'Obsidian Client — Open-Source Minecraft Java Launcher'),
-            StringStruct('FileVersion', '2.4.0.0'),
-            StringStruct('InternalName', 'ObsidianClient'),
-            StringStruct('LegalCopyright', 'Copyright (c) 2026 Obsidian Client (MIT License)'),
-            StringStruct('OriginalFilename', 'ObsidianClient.exe'),
-            StringStruct('ProductName', 'Obsidian Client'),
-            StringStruct('ProductVersion', '2.4.0'),
-            StringStruct('Comments', 'https://github.com/omar9devx/obsidian-client'),
+            StringStruct('CompanyName', 'Astren Client'),
+            StringStruct('FileDescription', 'Astren Client — Open-Source Minecraft Java Launcher'),
+            StringStruct('FileVersion', '1.0.0.0'),
+            StringStruct('InternalName', 'AstrenClient'),
+            StringStruct('LegalCopyright', 'Copyright (c) 2026 Astren Client (MIT License)'),
+            StringStruct('OriginalFilename', 'AstrenClient.exe'),
+            StringStruct('ProductName', 'Astren Client'),
+            StringStruct('ProductVersion', '1.0.0'),
+            StringStruct('Comments', 'https://github.com/omar9devx/astren-client'),
           ]
         )
       ]

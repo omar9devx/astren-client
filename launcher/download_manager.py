@@ -213,6 +213,9 @@ def _doh_resolve_ipv4(hostname: str) -> str | None:
         (f"https://8.8.8.8/resolve?name={host}&type=A", {"Accept": "application/json"}),
     ]
     with requests.Session() as sess:
+        _pool = HTTPAdapter(pool_connections=32, pool_maxsize=32, max_retries=0)
+        sess.mount('https://', _pool)
+        sess.mount('http://', _pool)
         for ep, headers in endpoints:
             try:
                 resp = _ORIG_SESSION_REQUEST(sess, "GET", ep, headers=headers, timeout=(4, 6))
@@ -248,7 +251,7 @@ def _curl_fetch_bytes(
         "--max-time",
         str(max(12, timeout_sec)),
         "-A",
-        "ObsidianClient/2.4.0 (Turbo-Downloader)",
+        "AstrenClient/1.0.0 (Turbo-Downloader)",
     ]
     if force_ipv4:
         cmd.append("-4")
@@ -294,7 +297,7 @@ def _curl_download_file(
         "--max-time",
         str(max(20, timeout_sec)),
         "-A",
-        "ObsidianClient/2.4.0 (Turbo-Downloader)",
+        "AstrenClient/1.0.0 (Turbo-Downloader)",
         "-o",
         str(dest),
     ]
@@ -445,9 +448,12 @@ class DownloadCancelledError(Exception):
     """Raised immediately when a download task is cancelled by the user."""
 
 
-def _make_turbo_session(pool_size: int = 32) -> requests.Session:
+def _make_turbo_session(pool_size: int = 64) -> requests.Session:
     session = requests.Session()
-    session.headers.update({"User-Agent": "ObsidianClient/2.4.0 (Turbo-12x-Downloader)"})
+    session.headers.update({
+        "User-Agent": "AstrenClient/1.0.0 (Turbo-12x-Downloader)",
+        "Connection": "keep-alive",
+    })
     adapter = HTTPAdapter(pool_connections=pool_size, pool_maxsize=pool_size, max_retries=0)
     session.mount("https://", adapter)
     session.mount("http://", adapter)
@@ -458,11 +464,13 @@ def _sha1_file(path: Path) -> str:
     rust_h = rust_hash_file(path)
     if rust_h and rust_h.get("sha1"):
         return str(rust_h["sha1"]).lower()
-    h = hashlib.sha1()
     with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(131072), b""):
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(f, "sha1").hexdigest()
+        h = hashlib.sha1()
+        for chunk in iter(lambda: f.read(262144), b""):
             h.update(chunk)
-    return h.hexdigest()
+        return h.hexdigest()
 
 
 def _cache_path_for(cache_key: str) -> Path:
@@ -584,20 +592,20 @@ class DownloadManager:
 
     def __init__(
         self,
-        default_workers: int = 12,
+        default_workers: int = 16,
         on_update: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self._lock = threading.RLock()
         self._destinations_condition = threading.Condition()
         self._reserved_destinations: set[str] = set()
-        self._default_workers = max(2, min(16, int(default_workers)))
+        self._default_workers = max(2, min(24, int(default_workers)))
         self._on_update = on_update
         self._tasks: dict[str, dict[str, Any]] = {}
         self._order: list[str] = []
         self._cancel_events: dict[str, threading.Event] = {}
         self._active_procs: dict[str, subprocess.Popen[str] | None] = {}
         self._active_responses: dict[str, list[requests.Response]] = {}
-        self._session = _make_turbo_session(32)
+        self._session = _make_turbo_session(64)
         self._last_emit = 0.0
 
     @property
@@ -606,7 +614,7 @@ class DownloadManager:
 
     def set_default_workers(self, workers: int) -> int:
         with self._lock:
-            self._default_workers = max(2, min(16, int(workers)))
+            self._default_workers = max(2, min(24, int(workers)))
         self._emit(force=True)
         return self._default_workers
 
@@ -632,7 +640,7 @@ class DownloadManager:
     ) -> str:
         task_id = f"dl-{uuid.uuid4().hex[:10]}"
         rust_status = get_rust_core_status()
-        w = max(1, min(16, int(workers or self._default_workers)))
+        w = max(1, min(24, int(workers or self._default_workers)))
         now = time.time()
         with self._lock:
             self._tasks[task_id] = {
@@ -852,7 +860,7 @@ class DownloadManager:
                 hasher = hashlib.sha1() if expected_sha1 else None
                 written = 0
                 with part.open("wb") as fh:
-                    for chunk in resp.iter_content(chunk_size=262144):
+                    for chunk in resp.iter_content(chunk_size=524288):
                         if cancel_ev.is_set():
                             break
                         if chunk:
@@ -948,7 +956,7 @@ class DownloadManager:
         on_progress: Callable[[str, int, int], None] | None = None,
     ) -> dict[str, Any]:
         """Download a list of {url, dest, sha1?, size?, fallback_urls?} with 12x parallel multi-mirror failover + recovery."""
-        w = max(2, min(16, int(workers or self._default_workers)))
+        w = max(2, min(24, int(workers or self._default_workers)))
         enriched_items = []
         destinations: dict[str, dict[str, Any]] = {}
         for item in items:
@@ -978,7 +986,7 @@ class DownloadManager:
         if total_files == 0:
             return {"completed": 0, "failed": 0, "total": 0, "bytes": 0}
 
-        # 1) Try native Rust obsidian-core first when built
+        # 1) Try native Rust astren-core first when built
         def _on_rust_prog(ev: dict[str, Any]) -> None:
             comp = int(ev.get("completed") or 0)
             b = int(ev.get("bytes") or 0)

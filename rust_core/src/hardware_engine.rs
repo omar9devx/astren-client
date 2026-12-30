@@ -17,6 +17,36 @@ pub fn probe_system_ram_mb() -> u64 {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("sysctl").args(["-n", "hw.memsize"]).output() {
+            if out.status.success() {
+                if let Ok(bytes) = String::from_utf8_lossy(&out.stdout).trim().parse::<u64>() {
+                    return (bytes / (1024 * 1024)).max(2048);
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        for (prog, args) in [
+            ("powershell", vec!["-NoProfile", "-NonInteractive", "-Command", "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory"]),
+            ("wmic", vec!["ComputerSystem", "get", "TotalPhysicalMemory", "/value"]),
+        ] {
+            if let Ok(out) = std::process::Command::new(prog).args(&args).output() {
+                if out.status.success() {
+                    let s = String::from_utf8_lossy(&out.stdout);
+                    for tok in s.split(|c: char| !c.is_ascii_digit()) {
+                        if let Ok(bytes) = tok.parse::<u64>() {
+                            if bytes >= 512 * 1024 * 1024 {
+                                return (bytes / (1024 * 1024)).max(2048);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     8192
 }
 
@@ -55,6 +85,10 @@ pub fn classify_sub_tier(ram_mb: u64, cores: usize) -> (&'static str, &'static s
     ("high", "high")
 }
 
+fn contains_any(haystack: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|n| haystack.contains(n))
+}
+
 pub fn classify_gpu(raw_name: &str) -> Value {
     let name = if raw_name.trim().is_empty() {
         "Unknown GPU"
@@ -62,28 +96,64 @@ pub fn classify_gpu(raw_name: &str) -> Value {
         raw_name.trim()
     };
     let low = name.to_lowercase();
-    let vendor = if low.contains("nvidia") || low.contains("geforce") || low.contains("rtx") || low.contains("gtx") || low.contains("quadro") {
+    let vendor = if contains_any(&low, &["nvidia", "geforce", "rtx", "gtx", "quadro", "titan", "tesla", "mx550", "mx450", "mx350", "mx250", "mx150"]) {
         "nvidia"
-    } else if low.contains("amd") || low.contains("radeon") || low.contains("rx ") || low.contains("vega") {
+    } else if contains_any(&low, &["amd", "radeon", "rx ", "vega", "ryzen", "vangogh", "aerith", "sepia", "custom gpu 0405", "8060s", "8050s", "890m", "880m", "780m", "760m", "740m", "680m", "660m"]) {
         "amd"
-    } else if low.contains("intel") || low.contains("uhd") || low.contains("iris") || low.contains("arc") || low.contains("hd graphics") {
+    } else if contains_any(&low, &["intel", "uhd", "iris", "arc", "hd graphics", "xe2"]) {
         "intel"
-    } else if low.contains("apple") || low.contains("m1") || low.contains("m2") || low.contains("m3") || low.contains("m4") {
+    } else if contains_any(&low, &["apple", "m1", "m2", "m3", "m4", "m5"]) {
         "apple"
+    } else if contains_any(&low, &["qualcomm", "adreno", "snapdragon"]) {
+        "qualcomm"
     } else {
         "unknown"
     };
 
     let supports_nvidium = vendor == "nvidia"
-        && (low.contains("rtx") || low.contains("gtx 16") || low.contains("1650") || low.contains("1660"));
+        && contains_any(&low, &[
+            "rtx", "gtx 16", "1650", "1660", "ada", "blackwell", "l40",
+            "5090", "5080", "5070", "5060", "5050",
+            "4090", "4080", "4070", "4060", "4050",
+            "3090", "3080", "3070", "3060", "3050",
+            "2080", "2070", "2060", "titan rtx",
+        ]);
 
-    let gpu_class = if vendor == "nvidia" && low.contains("rtx") {
+    let gpu_class = if vendor == "nvidia"
+        && contains_any(&low, &[
+            "rtx", "5090", "5080", "5070", "5060", "4090", "4080", "4070", "4060",
+            "3090", "3080", "3070", "3060", "2080", "2070", "titan", "ada", "l40", "1080",
+        ])
+    {
         "dedicated_high"
-    } else if vendor == "amd" && (low.contains("rx 67") || low.contains("rx 68") || low.contains("rx 69") || low.contains("rx 77") || low.contains("rx 78") || low.contains("rx 79")) {
+    } else if vendor == "amd"
+        && contains_any(&low, &[
+            "rx 6650", "rx 67", "rx 68", "rx 69",
+            "rx 76", "rx 77", "rx 78", "rx 79",
+            "rx 90", "w7900", "w7800", "w7700", "w6800",
+        ])
+    {
         "dedicated_high"
-    } else if vendor == "nvidia" || (vendor == "amd" && low.contains("rx ")) || (vendor == "intel" && low.contains("arc")) {
+    } else if vendor == "intel" && contains_any(&low, &["arc b5", "arc a7", "arc a580"]) {
+        "dedicated_high"
+    } else if vendor == "apple" && contains_any(&low, &["pro", "max", "ultra"]) {
+        "dedicated_high"
+    } else if vendor == "apple" {
         "dedicated_mid"
-    } else if vendor == "apple" || low.contains("iris xe") || low.contains("680m") || low.contains("780m") || low.contains("890m") {
+    } else if vendor == "nvidia" && contains_any(&low, &["mx150", "mx250", "mx350", "mx450", "mx550"]) {
+        "integrated_modern"
+    } else if vendor == "nvidia"
+        || (vendor == "amd" && contains_any(&low, &["rx ", "r9 ", "radeon pro", "8060s", "8050s"]))
+        || (vendor == "intel" && contains_any(&low, &["arc a3", "arc pro", "arc b"]))
+    {
+        "dedicated_mid"
+    } else if (vendor == "qualcomm" && contains_any(&low, &["x1", "x2", "snapdragon x", "8cx", "elite", "plus"]))
+        || contains_any(&low, &[
+            "iris xe", "iris plus", "arc 140v", "arc 130v", "arc 140t", "arc 130t", "arc graphics", "xe2",
+            "890m", "880m", "780m", "760m", "740m", "680m", "660m",
+            "vangogh", "aerith", "sepia", "custom gpu 0405", "z1 extreme", "z2",
+        ])
+    {
         "integrated_modern"
     } else {
         "integrated_weak"
@@ -106,7 +176,7 @@ pub fn recommend_optimal_jvm_preset(ram_mb: u64, cores: usize, java_major: u32) 
     if java_major >= 21 && ram_mb >= 8192 && cores >= 6 {
         return "zgc";
     }
-    "obsidian_ultra"
+    "astren_ultra"
 }
 
 pub fn compute_hardware_profile(ram_mb: u64, cores: usize, gpu_name: &str, java_major: u32) -> Value {
@@ -154,7 +224,7 @@ pub fn compute_hardware_profile(ram_mb: u64, cores: usize, gpu_name: &str, java_
         "cpu_cores": cores,
         "ram_mb": safe_ram,
         "min_ram_mb": safe_min,
-        "jvm_preset": if sub == "ultra_low" || sub == "low" { "extreme_fps" } else { "obsidian_ultra" },
+        "jvm_preset": if sub == "ultra_low" || sub == "low" { "extreme_fps" } else { "astren_ultra" },
         "recommended_jvm_preset": smart_jvm,
         "render_distance": render_dist,
         "simulation_distance": sim_dist,

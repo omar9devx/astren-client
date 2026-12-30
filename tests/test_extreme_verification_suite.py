@@ -1,4 +1,4 @@
-"""Extreme multi-axis verification, fuzzing, parity, concurrency, and packaging test suite for Obsidian Client v2.4."""
+"""Extreme multi-axis verification, fuzzing, parity, concurrency, and packaging test suite for Astren Client v1.0."""
 
 from __future__ import annotations
 
@@ -86,8 +86,8 @@ class TestCrossPlatformJVMMatrix(unittest.TestCase):
                  patch("launcher.fps_optimizer.is_macos", return_value=True):
                 mac_flags = build_optimized_jvm_args("obsidian_ultra", 21, 1024, 4096)
                 self.assertIn("-XstartOnFirstThread", mac_flags)
-                self.assertIn("-Xdock:name=Obsidian Client", mac_flags)
-                self.assertIn("-Dapple.awt.application.name=Obsidian Client", mac_flags)
+                self.assertIn("-Xdock:name=Astren Client", mac_flags)
+                self.assertIn("-Dapple.awt.application.name=Astren Client", mac_flags)
                 self.assertNotIn("-Dsun.java2d.d3d=false", mac_flags)
 
             with patch("launcher.fps_optimizer.is_windows", return_value=False), \
@@ -104,21 +104,21 @@ class TestSecurityAndAdversarialFuzzing(unittest.TestCase):
         from launcher.updater import _is_allowed_release_url
 
         valid_urls = [
-            "https://github.com/omar9devx/obsidian-client/releases/download/v2.4.0/ObsidianClient-x86_64.AppImage",
-            "https://github.com/omar9devx/obsidian-client/releases/download/v2.4.0/ObsidianClient-2.4.0-macOS-arm64.dmg",
+            "https://github.com/omar9devx/astren-client/releases/download/v2.4.0/AstrenClient-x86_64.AppImage",
+            "https://github.com/omar9devx/astren-client/releases/download/v2.4.0/AstrenClient-2.4.0-macOS-arm64.dmg",
         ]
         for u in valid_urls:
             self.assertTrue(_is_allowed_release_url(u), f"Valid URL rejected: {u}")
 
         malicious_urls = [
             "",
-            "http://github.com/omar9devx/obsidian-client/releases/download/v2.4.0/a.exe",  # HTTP downgrade
-            "https://github.com/eviluser/obsidian-client/releases/download/v2.4.0/a.exe",  # Wrong owner
+            "http://github.com/omar9devx/astren-client/releases/download/v2.4.0/a.exe",  # HTTP downgrade
+            "https://github.com/eviluser/astren-client/releases/download/v2.4.0/a.exe",  # Wrong owner
             "https://github.com/omar9devx/other-repo/releases/download/v2.4.0/a.exe",      # Wrong repo
-            "https://github.com.evil.com/omar9devx/obsidian-client/releases/download/v2.4.0/a.exe",
-            "https://user:pass@github.com/omar9devx/obsidian-client/releases/download/v2.4.0/a.exe",
-            "https://github.com/omar9devx/obsidian-client/releases/download/v2.4.0/../../../evil/repo/a.exe",
-            "https://github.com/omar9devx/obsidian-client/releases/download/v2.4.0/%2e%2e/a.exe",
+            "https://github.com.evil.com/omar9devx/astren-client/releases/download/v2.4.0/a.exe",
+            "https://user:pass@github.com/omar9devx/astren-client/releases/download/v2.4.0/a.exe",
+            "https://github.com/omar9devx/astren-client/releases/download/v2.4.0/../../../evil/repo/a.exe",
+            "https://github.com/omar9devx/astren-client/releases/download/v2.4.0/%2e%2e/a.exe",
             "file:///etc/passwd",
             "javascript:alert(1)",
         ]
@@ -133,7 +133,7 @@ class TestSecurityAndAdversarialFuzzing(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "payload.bin"
-            payload = b"obsidian-client-verified-binary-payload"
+            payload = b"astren-client-verified-binary-payload"
             f.write_bytes(payload)
             good_hex = hashlib.sha256(payload).hexdigest()
             wrong_hex = "0" * 64
@@ -194,7 +194,7 @@ class TestRustStaticSafetyAndParity(unittest.TestCase):
             "-Dio.netty.allocator.type=pooled",
             "-XX:+DisableExplicitGC",
             "-XstartOnFirstThread",
-            "-Xdock:name=Obsidian Client",
+            "-Xdock:name=Astren Client",
         ):
             self.assertIn(flag, rs_jvm, f"Missing JVM flag in Rust jvm_engine.rs: {flag}")
 
@@ -250,11 +250,11 @@ class TestFullscreenAndMacOSContracts(unittest.TestCase):
             self.assertFalse(info["supports_nvidium"])
 
         build_mac = (ROOT / "build_macos.sh").read_text(encoding="utf-8")
-        for token in ("xattr -cr", "codesign --force --deep --sign -", "hdiutil create", "shasum -a 256"):
+        for token in ("xattr -cr", "codesign --force --sign -", "codesign --verify --deep --strict", "hdiutil create", "shasum -a 256"):
             self.assertIn(token, build_mac)
 
     def test_spec_excludes_never_block_runtime_imports(self):
-        spec_txt = (ROOT / "ObsidianClient.spec").read_text(encoding="utf-8")
+        spec_txt = (ROOT / "AstrenClient.spec").read_text(encoding="utf-8")
         spec_tree = ast.parse(spec_txt)
         excluded: set[str] = set()
         for node in ast.walk(spec_tree):
@@ -268,8 +268,6 @@ class TestFullscreenAndMacOSContracts(unittest.TestCase):
 
         runtime_imports: set[str] = set()
         for py in [ROOT / "app.py", *sorted((ROOT / "launcher").rglob("*.py"))]:
-            if py.name == "shift_overlay.py":
-                continue
             tree = ast.parse(py.read_text(encoding="utf-8"), filename=str(py))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
@@ -279,7 +277,7 @@ class TestFullscreenAndMacOSContracts(unittest.TestCase):
                     runtime_imports.add(node.module)
 
         conflicts = {m for m in runtime_imports if m in excluded and m.split(".")[0] not in optional_fallbacks}
-        self.assertEqual(conflicts, set(), f"ObsidianClient.spec excludes active runtime imports: {conflicts}")
+        self.assertEqual(conflicts, set(), f"AstrenClient.spec excludes active runtime imports: {conflicts}")
         for critical in ("http.server", "wsgiref", "distutils"):
             self.assertNotIn(critical, excluded)
 
@@ -347,7 +345,7 @@ class TestFullscreenAndMacOSContracts(unittest.TestCase):
 
 
     def test_build_size_and_speed_optimizations_intact(self):
-        spec_txt = (ROOT / "ObsidianClient.spec").read_text(encoding="utf-8")
+        spec_txt = (ROOT / "AstrenClient.spec").read_text(encoding="utf-8")
         self.assertIn('"share/locale/"', spec_txt)
         self.assertIn('"share/icons/"', spec_txt)
         build_sh = (ROOT / "build.sh").read_text(encoding="utf-8")
@@ -355,7 +353,7 @@ class TestFullscreenAndMacOSContracts(unittest.TestCase):
         self.assertIn("build/pyi_win", build_sh)
         ba_sh = (ROOT / "build_appimage.sh").read_text(encoding="utf-8")
         self.assertIn("build/pyi_linux", ba_sh)
-        nsi_txt = (ROOT / "installer" / "ObsidianClientSetup.nsi").read_text(encoding="utf-8")
+        nsi_txt = (ROOT / "installer" / "AstrenClientSetup.nsi").read_text(encoding="utf-8")
         self.assertIn("SetCompressor lzma", nsi_txt)
 
 
@@ -372,7 +370,7 @@ class TestPermanentMusicMuteLock(unittest.TestCase):
         import zipfile
         from launcher.fps_optimizer import (
             MINECRAFT_MUSIC_EVENTS,
-            OBSIDIAN_MUTE_MUSIC_PACK,
+            ASTREN_MUTE_MUSIC_PACK,
             ensure_music_muted_lock,
         )
 
@@ -396,7 +394,7 @@ class TestPermanentMusicMuteLock(unittest.TestCase):
             self.assertEqual(res["muted_events"], len(MINECRAFT_MUSIC_EVENTS))
             self.assertGreaterEqual(res["muted_events"], 30)
 
-            pack_zip = gdir / "resourcepacks" / OBSIDIAN_MUTE_MUSIC_PACK
+            pack_zip = gdir / "resourcepacks" / ASTREN_MUTE_MUSIC_PACK
             self.assertTrue(pack_zip.is_file())
             with zipfile.ZipFile(pack_zip, "r") as zf:
                 names = set(zf.namelist())
@@ -430,26 +428,26 @@ class TestPermanentMusicMuteLock(unittest.TestCase):
             packs = json.loads(kv["resourcePacks"])
             self.assertEqual(packs[0], "vanilla")
             self.assertIn("file/UserPvPPack.zip", packs)
-            self.assertEqual(packs[-1], f"file/{OBSIDIAN_MUTE_MUSIC_PACK}")
+            self.assertEqual(packs[-1], f"file/{ASTREN_MUTE_MUSIC_PACK}")
 
     def test_music_mute_lock_classic_1_8_9_format_and_protection(self) -> None:
         import json
         import tempfile
         from unittest.mock import patch
         from launcher.engine import LauncherEngine
-        from launcher.fps_optimizer import OBSIDIAN_MUTE_MUSIC_PACK, ensure_music_muted_lock
+        from launcher.fps_optimizer import ASTREN_MUTE_MUSIC_PACK, ensure_music_muted_lock
 
         with tempfile.TemporaryDirectory() as tmp:
             gdir = Path(tmp)
             res = ensure_music_muted_lock(gdir, mc_version="1.8.9")
-            self.assertEqual(res["pack_entry"], OBSIDIAN_MUTE_MUSIC_PACK)
+            self.assertEqual(res["pack_entry"], ASTREN_MUTE_MUSIC_PACK)
             kv = dict(
                 line.split(":", 1)
                 for line in (gdir / "options.txt").read_text(encoding="utf-8").splitlines()
                 if ":" in line
             )
             self.assertEqual(kv["soundCategory_music"], "0.0")
-            self.assertEqual(json.loads(kv["resourcePacks"])[-1], OBSIDIAN_MUTE_MUSIC_PACK)
+            self.assertEqual(json.loads(kv["resourcePacks"])[-1], ASTREN_MUTE_MUSIC_PACK)
 
             # Verify engine hides the mute pack from UI listing and refuses to delete it
             eng = LauncherEngine.__new__(LauncherEngine)
@@ -457,10 +455,10 @@ class TestPermanentMusicMuteLock(unittest.TestCase):
                 (gdir / "resourcepacks" / "MyCustomPack.zip").write_bytes(b"PK\x05\x06" + b"\x00" * 18)
                 visible = [p["filename"] for p in eng.list_resource_packs()]
                 self.assertIn("MyCustomPack.zip", visible)
-                self.assertNotIn(OBSIDIAN_MUTE_MUSIC_PACK, visible)
+                self.assertNotIn(ASTREN_MUTE_MUSIC_PACK, visible)
 
-                eng.delete_resource_pack(OBSIDIAN_MUTE_MUSIC_PACK)
-                self.assertTrue((gdir / "resourcepacks" / OBSIDIAN_MUTE_MUSIC_PACK).is_file())
+                eng.delete_resource_pack(ASTREN_MUTE_MUSIC_PACK)
+                self.assertTrue((gdir / "resourcepacks" / ASTREN_MUTE_MUSIC_PACK).is_file())
 
 
 class TestEncryptingHangPrevention(unittest.TestCase):
@@ -622,13 +620,13 @@ class TestRustEnginePerformanceOptimizations(unittest.TestCase):
     def test_rust_hot_loops_cargo_o3_and_bridge_cache(self) -> None:
         main_rs = (ROOT / "rust_core" / "src" / "main.rs").read_text(encoding="utf-8")
         self.assertIn("fn hex_encode(", main_rs)
-        self.assertIn("BufWriter::with_capacity(262144", main_rs)
-        self.assertIn("let mut io_buf = vec![0u8; 262144];", main_rs)
+        self.assertIn("BufWriter::with_capacity(524288", main_rs)
+        self.assertIn("let mut io_buf = vec![0u8; 524288];", main_rs)
         self.assertNotIn('.map(|b| format!("{:02x}", b))', main_rs)
 
         cargo_toml = (ROOT / "rust_core" / "Cargo.toml").read_text(encoding="utf-8")
-        self.assertIn('opt-level = "z"', cargo_toml)
-        self.assertIn("codegen-units = 8", cargo_toml)
+        self.assertIn('opt-level = 3', cargo_toml)
+        self.assertIn("codegen-units = 4", cargo_toml)
         self.assertIn("[profile.release.package.sha1]", cargo_toml)
         self.assertIn("[profile.release.package.sha2]", cargo_toml)
         self.assertIn("[profile.release.package.miniz_oxide]", cargo_toml)
@@ -662,7 +660,7 @@ class TestMacBookIMacIntegration(unittest.TestCase):
         self.assertEqual(classify_macos_model("Macmini9,1"), "Mac mini")
 
     def test_spec_plist_and_engine_macos_no_creationflags_bug(self) -> None:
-        spec = (ROOT / "ObsidianClient.spec").read_text(encoding="utf-8")
+        spec = (ROOT / "AstrenClient.spec").read_text(encoding="utf-8")
         for key in (
             '"LSSupportsGameMode": True',
             '"NSSupportsAutomaticGraphicsSwitching": False',
@@ -687,10 +685,10 @@ class TestV24ReleaseOverhaul(unittest.TestCase):
 
     def test_v24_version_promotion_across_core_files(self) -> None:
         from launcher import __version__
-        self.assertEqual(__version__, "2.4.0")
-        self.assertIn('version = "2.4.0"', (ROOT / "rust_core" / "Cargo.toml").read_text(encoding="utf-8"))
-        self.assertIn('VERSION="2.4.0"', (ROOT / "build_macos.sh").read_text(encoding="utf-8"))
-        self.assertIn('"CFBundleShortVersionString": "2.4.0"', (ROOT / "ObsidianClient.spec").read_text(encoding="utf-8"))
+        self.assertEqual(__version__, "1.0.0")
+        self.assertIn('version = "1.0.0"', (ROOT / "rust_core" / "Cargo.toml").read_text(encoding="utf-8"))
+        self.assertIn('VERSION="1.0.0"', (ROOT / "build_macos.sh").read_text(encoding="utf-8"))
+        self.assertIn('"CFBundleShortVersionString": "1.0.0"', (ROOT / "AstrenClient.spec").read_text(encoding="utf-8"))
 
     def test_v24_discord_rpc_live_server_parser_and_rich_payload(self) -> None:
         from launcher.discord_rpc import (
@@ -749,5 +747,5 @@ class TestV24ReleaseOverhaul(unittest.TestCase):
         self.assertIsInstance(_macos_java_arch_priority(Path("/opt/homebrew/bin/java")), int)
 
         css = (ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
-        self.assertIn("OBSIDIAN CLIENT v2.4 — OBSIDIAN PRISM UI OVERHAUL", css)
-        self.assertIn("--bg-primary: #06070C;", css)
+        self.assertIn("EMBER SLATE FULL REDESIGN", css)
+        self.assertIn("--bg-primary: #0a0c12;", css)

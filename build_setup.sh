@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Obsidian Client v2.4 — System Installer Builder (Linux AppImage + Windows Setup EXE)
+# Astren Client v1.0 — System Installer Builder (Linux AppImage + Windows Setup EXE)
 # Uses the same setup/compile/test pipeline as build.sh, then packages:
-#   - dist/ObsidianClient-Installer-<arch>.AppImage (installs Obsidian Client to system)
-#   - dist/ObsidianClient-Setup-2.4.0.exe      (NSIS Windows Setup Installer)
+#   - dist/AstrenClient-Installer-<arch>.AppImage (installs Astren Client to system)
+#   - dist/AstrenClient-Setup-1.0.0.exe      (NSIS Windows Setup Installer)
 # ==============================================================================
 set -euo pipefail
 
@@ -34,9 +34,9 @@ for arg in "$@"; do
   esac
 done
 
-log()  { echo -e "\n\033[1;35m[Obsidian Setup Build]\033[0m $*"; }
-warn() { echo -e "\033[1;33m[Obsidian Warn]\033[0m $*"; }
-ok()   { echo -e "\033[1;32m[Obsidian OK]\033[0m $*"; }
+log()  { echo -e "\n\033[1;35m[Astren Setup Build]\033[0m $*"; }
+warn() { echo -e "\033[1;33m[Astren Warn]\033[0m $*"; }
+ok()   { echo -e "\033[1;32m[Astren OK]\033[0m $*"; }
 
 # Ensure NSIS (makensis + Windows stubs) is available when building Windows Setup EXE
 NEED_NSIS=0
@@ -88,53 +88,53 @@ if [ "$BUILD_APPIMAGE" -eq 1 ]; then
     APPIMAGETOOL_ARCH="$ARCH"
   fi
 
-  CORE_APPIMAGE="dist/ObsidianClient-${APPIMAGETOOL_ARCH}.AppImage"
+  CORE_APPIMAGE="dist/AstrenClient-${APPIMAGETOOL_ARCH}.AppImage"
   if [ ! -f "$CORE_APPIMAGE" ]; then
     echo "Error: Core AppImage not found at $CORE_APPIMAGE"
     exit 1
   fi
 
   log "Assembling Linux Installer AppImage..."
-  INST_DIR="build/ObsidianClientInstaller.AppDir"
+  INST_DIR="build/AstrenClientInstaller.AppDir"
   rm -rf "$INST_DIR"
-  mkdir -p "$INST_DIR/usr/share/obsidian-client" \
+  mkdir -p "$INST_DIR/usr/share/astren-client" \
            "$INST_DIR/usr/share/icons/hicolor/256x256/apps" \
            "$INST_DIR/usr/share/applications"
 
-  cp -f "$CORE_APPIMAGE" "$INST_DIR/usr/share/obsidian-client/ObsidianClient.AppImage"
-  chmod +x "$INST_DIR/usr/share/obsidian-client/ObsidianClient.AppImage"
-  cp -f ui/icons/obsidian-256.png "$INST_DIR/obsidian-client.png"
-  cp -f ui/icons/obsidian-256.png "$INST_DIR/usr/share/icons/hicolor/256x256/apps/obsidian-client.png"
+  cp -f "$CORE_APPIMAGE" "$INST_DIR/usr/share/astren-client/AstrenClient.AppImage"
+  chmod +x "$INST_DIR/usr/share/astren-client/AstrenClient.AppImage"
+  cp -f ui/icons/astren-256.png "$INST_DIR/astren-client.png"
+  cp -f ui/icons/astren-256.png "$INST_DIR/usr/share/icons/hicolor/256x256/apps/astren-client.png"
 
-  cat > "$INST_DIR/obsidian-client-installer.desktop" << 'DESKTOP_EOF'
+  cat > "$INST_DIR/astren-client-installer.desktop" << 'DESKTOP_EOF'
 [Desktop Entry]
-Name=Install Obsidian Client
-Comment=Install Obsidian Client v2.4 onto your Linux desktop
-Exec=obsidian-client-installer
-Icon=obsidian-client
+Name=Install Astren Client
+Comment=Install Astren Client v1.0 onto your Linux desktop
+Exec=astren-client-installer
+Icon=astren-client
 Type=Application
 Categories=Utility;Game;
 Terminal=true
 DESKTOP_EOF
-  cp -f "$INST_DIR/obsidian-client-installer.desktop" "$INST_DIR/usr/share/applications/obsidian-client-installer.desktop"
+  cp -f "$INST_DIR/astren-client-installer.desktop" "$INST_DIR/usr/share/applications/astren-client-installer.desktop"
 
   cat > "$INST_DIR/AppRun" << 'APPRUN_EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 HERE="$(dirname "$(readlink -f "${0}")")"
-PAYLOAD="$HERE/usr/share/obsidian-client/ObsidianClient.AppImage"
-ICON_SRC="$HERE/obsidian-client.png"
+PAYLOAD="$HERE/usr/share/astren-client/AstrenClient.AppImage"
+ICON_SRC="$HERE/astren-client.png"
 
-INSTALL_BASE="${XDG_DATA_HOME:-$HOME/.local/share}/ObsidianClient"
-INSTALLED_APP="$INSTALL_BASE/ObsidianClient.AppImage"
-BIN_LINK="$HOME/.local/bin/obsidian-client"
-ICON_DST="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps/obsidian-client.png"
-DESKTOP_DST="${XDG_DATA_HOME:-$HOME/.local/share}/applications/obsidian-client.desktop"
+INSTALL_BASE="${XDG_DATA_HOME:-$HOME/.local/share}/AstrenClient"
+INSTALLED_APP="$INSTALL_BASE/AstrenClient.AppImage"
+BIN_LINK="$HOME/.local/bin/astren-client"
+ICON_DST="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps/astren-client.png"
+DESKTOP_DST="${XDG_DATA_HOME:-$HOME/.local/share}/applications/astren-client.desktop"
 
 if [ "${1:-}" = "--uninstall" ]; then
   rm -f "$INSTALLED_APP" "$BIN_LINK" "$ICON_DST" "$DESKTOP_DST"
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$(dirname "$DESKTOP_DST")" >/dev/null 2>&1 || true
-  echo "Obsidian Client uninstalled from user system."
+  echo "Astren Client uninstalled from user system."
   exit 0
 fi
 
@@ -146,26 +146,26 @@ cp -f "$ICON_SRC" "$ICON_DST"
 
 cat > "$DESKTOP_DST" << DESKTOP
 [Desktop Entry]
-Name=Obsidian Client
-Comment=Obsidian Client v2.4 Minecraft Launcher
+Name=Astren Client
+Comment=Astren Client v1.0 Minecraft Launcher
 Exec="$INSTALLED_APP" %U
-Icon=obsidian-client
+Icon=astren-client
 Terminal=false
 Type=Application
 Categories=Game;
-StartupWMClass=ObsidianClient
+StartupWMClass=AstrenClient
 DESKTOP
 
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$(dirname "$DESKTOP_DST")" >/dev/null 2>&1 || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor" >/dev/null 2>&1 || true
 
-MSG="Obsidian Client v2.4 has been installed to:\n$INSTALLED_APP\n\nAdded to your Application Menu and $BIN_LINK"
+MSG="Astren Client v1.0 has been installed to:\n$INSTALLED_APP\n\nAdded to your Application Menu and $BIN_LINK"
 if command -v zenity >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-  if zenity --question --title="Obsidian Client Installer" --text="$MSG\n\nLaunch Obsidian Client now?" --width=420 2>/dev/null; then
+  if zenity --question --title="Astren Client Installer" --text="$MSG\n\nLaunch Astren Client now?" --width=420 2>/dev/null; then
     nohup "$INSTALLED_APP" >/dev/null 2>&1 &
   fi
 elif command -v kdialog >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-  if kdialog --yesno "$MSG\n\nLaunch Obsidian Client now?" --title "Obsidian Client Installer" 2>/dev/null; then
+  if kdialog --yesno "$MSG\n\nLaunch Astren Client now?" --title "Astren Client Installer" 2>/dev/null; then
     nohup "$INSTALLED_APP" >/dev/null 2>&1 &
   fi
 else
@@ -174,12 +174,17 @@ fi
 APPRUN_EOF
   chmod +x "$INST_DIR/AppRun"
 
+  CACHED_APPIMAGETOOL="${XDG_CACHE_HOME:-$HOME/.cache}/astren-client/tools/appimagetool-${APPIMAGETOOL_ARCH}.AppImage"
   APPIMAGETOOL_BIN="$(command -v appimagetool || true)"
-  if [ -z "$APPIMAGETOOL_BIN" ]; then
+  if [ -z "$APPIMAGETOOL_BIN" ] && [ -x "$HOME/.local/bin/appimagetool" ]; then
+    APPIMAGETOOL_BIN="$HOME/.local/bin/appimagetool"
+  elif [ -z "$APPIMAGETOOL_BIN" ] && [ -x "$CACHED_APPIMAGETOOL" ]; then
+    APPIMAGETOOL_BIN="$CACHED_APPIMAGETOOL"
+  elif [ -z "$APPIMAGETOOL_BIN" ]; then
     APPIMAGETOOL_BIN="build/appimagetool-${APPIMAGETOOL_ARCH}.AppImage"
   fi
 
-  OUT_INSTALLER_APPIMAGE="dist/ObsidianClient-Installer-${APPIMAGETOOL_ARCH}.AppImage"
+  OUT_INSTALLER_APPIMAGE="dist/AstrenClient-Installer-${APPIMAGETOOL_ARCH}.AppImage"
   if ! ARCH="${APPIMAGETOOL_ARCH}" APPIMAGE_EXTRACT_AND_RUN=1 \
     "$APPIMAGETOOL_BIN" --comp zstd "$INST_DIR" "$OUT_INSTALLER_APPIMAGE" 2>/dev/null; then
     ARCH="${APPIMAGETOOL_ARCH}" APPIMAGE_EXTRACT_AND_RUN=1 \
@@ -193,19 +198,19 @@ fi
 # 3. Build Windows Setup EXE Installer (NSIS)
 # ------------------------------------------------------------------------------
 if [ "$BUILD_EXE" -eq 1 ]; then
-  if [ -f "dist/ObsidianClient.exe" ] && command -v makensis >/dev/null 2>&1; then
+  if [ -f "dist/AstrenClient.exe" ] && command -v makensis >/dev/null 2>&1; then
     if [ -d /usr/share/nsis ] && [ ! -f /usr/share/nsis/Stubs/zlib-x86-unicode ] && [ ! -f /usr/share/nsis/Stubs/lzma-x86-unicode ]; then
       warn "NSIS stubs missing in /usr/share/nsis/Stubs (install 'mingw32-nsis' on Fedora, not just mingw-nsis-base)."
     else
       log "Compiling Windows Setup EXE via NSIS (makensis)..."
-      makensis -V2 "installer/ObsidianClientSetup.nsi"
-      ok "Built Windows Setup EXE: dist/ObsidianClient-Setup-2.4.0.exe"
+      makensis -V2 "installer/AstrenClientSetup.nsi"
+      ok "Built Windows Setup EXE: dist/AstrenClient-Setup-1.0.0.exe"
     fi
-  elif [ ! -f "dist/ObsidianClient.exe" ]; then
-    warn "dist/ObsidianClient.exe not present yet (requires Wine + Windows Python or Windows)."
-    warn "Once dist/ObsidianClient.exe is built, run: makensis installer/ObsidianClientSetup.nsi"
+  elif [ ! -f "dist/AstrenClient.exe" ]; then
+    warn "dist/AstrenClient.exe not present yet (requires Wine + Windows Python or Windows)."
+    warn "Once dist/AstrenClient.exe is built, run: makensis installer/AstrenClientSetup.nsi"
   else
-    warn "makensis (NSIS) not installed; cannot compile dist/ObsidianClient-Setup-2.4.0.exe on this host."
+    warn "makensis (NSIS) not installed; cannot compile dist/AstrenClient-Setup-1.0.0.exe on this host."
   fi
 fi
 

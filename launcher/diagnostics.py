@@ -72,7 +72,7 @@ def create_diagnostics(app_dir: Path, game_dir: Path, config: dict[str, Any],
     """Write selected redacted logs locally. User must review before sharing."""
     dest_dir = Path(app_dir) / "diagnostics"
     dest_dir.mkdir(parents=True, exist_ok=True)
-    out = dest_dir / f"Obsidian-diagnostics-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}.zip"
+    out = dest_dir / f"Astren-diagnostics-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}.zip"
     secret_values = _private_values(config)
     summary = {
         "app_version": version,

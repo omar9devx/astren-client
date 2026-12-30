@@ -1,4 +1,4 @@
-"""Optional interactive desktop smoke test for Obsidian Client (requires pywebview)."""
+"""Optional interactive desktop smoke test for Astren Client (requires pywebview)."""
 
 from __future__ import annotations
 

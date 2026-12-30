@@ -1,0 +1,16 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.astrenclient.mize.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "client": [
+    "TitleScreenMixin",
+    "WindowTitleMixin",
+    "PauseScreenMixin",
+    "FpsLimitMixin",
+    "ParticleLimitMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

@@ -1,6 +1,6 @@
-"""Bridge to the native Rust accelerator binary (obsidian-core).
+"""Bridge to the native Rust accelerator binary (astren-core).
 
-Automatically locates bundled/compiled `obsidian-core`, auto-installs Rust
+Automatically locates bundled/compiled `astren-core`, auto-installs Rust
 (`rustup`) and compiles `rust_core` when running from source if missing, and
 offloads heavy I/O and CPU tasks (8+ connection parallel downloads, parallel
 file/SHA-1 verification, fast manifest fetching, Minecraft SLP server pinging,
@@ -9,6 +9,7 @@ and parallel .jar mod scanning) to Rust with seamless Python Turbo fallback.
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import shutil
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -27,29 +29,64 @@ _RUST_INSTALL_ATTEMPTED = False
 
 
 def _rust_exe_name() -> str:
-    return "obsidian-core.exe" if os.name == "nt" else "obsidian-core"
+    return "astren-core.exe" if os.name == "nt" else "astren-core"
 
 
 def _cargo_exe_name() -> str:
     return "cargo.exe" if os.name == "nt" else "cargo"
 
 
+_DISCOVERY_TTL_SEC = 10.0
+_CARGO_CACHE: tuple[Path | None, float] | None = None
+
+
 def _find_cargo_binary() -> Path | None:
+    """Locate cargo, memoized for a few seconds (probed on every status call)."""
+    global _CARGO_CACHE
+    now = time.monotonic()
+    cached = _CARGO_CACHE
+    if cached is not None and (now - cached[1]) < _DISCOVERY_TTL_SEC:
+        return cached[0]
     found = shutil.which("cargo")
     if found:
-        return Path(found)
-    cargo_home = Path(os.environ.get("CARGO_HOME") or (Path.home() / ".cargo"))
-    cand = cargo_home / "bin" / _cargo_exe_name()
-    return cand if cand.is_file() else None
+        result: Path | None = Path(found)
+    else:
+        cargo_home = Path(os.environ.get("CARGO_HOME") or (Path.home() / ".cargo"))
+        extra_cands = [
+            cargo_home / "bin" / _cargo_exe_name(),
+            Path("/opt/homebrew/bin") / _cargo_exe_name(),
+            Path("/usr/local/bin") / _cargo_exe_name(),
+        ]
+        result = next((c for c in extra_cands if c.is_file()), None)
+    _CARGO_CACHE = (result, now)
+    return result
 
 
 _CACHED_RUST_BINARY: Path | None = None
+_CACHED_RUST_BINARY_AT: float = float("-inf")
+
+
+def invalidate_rust_core_cache() -> None:
+    """Force the next find_rust_core_binary() to re-scan (used after a build)."""
+    global _CACHED_RUST_BINARY_AT
+    _CACHED_RUST_BINARY_AT = float("-inf")
 
 
 def find_rust_core_binary() -> Path | None:
-    """Locate the compiled obsidian-core native binary with fast path caching."""
-    global _CACHED_RUST_BINARY
-    if _CACHED_RUST_BINARY is not None and _CACHED_RUST_BINARY.is_file():
+    """Locate the compiled astren-core native binary with fast path caching.
+
+    Hits *and* misses are memoized for a short TTL: this is probed by download
+    status polling and by every native offload, and an uncached miss used to
+    cost six stat() calls plus a PATH scan on every single call.
+    """
+    global _CACHED_RUST_BINARY, _CACHED_RUST_BINARY_AT
+    now = time.monotonic()
+    if (now - _CACHED_RUST_BINARY_AT) < _DISCOVERY_TTL_SEC:
+        return _CACHED_RUST_BINARY
+    if _CACHED_RUST_BINARY is not None and not _CACHED_RUST_BINARY.is_file():
+        _CACHED_RUST_BINARY = None
+    if _CACHED_RUST_BINARY is not None:
+        _CACHED_RUST_BINARY_AT = now
         return _CACHED_RUST_BINARY
     exe = _rust_exe_name()
     candidates: list[Path] = []
@@ -66,12 +103,15 @@ def find_rust_core_binary() -> Path | None:
     for cand in candidates:
         if cand.is_file():
             _CACHED_RUST_BINARY = cand
+            _CACHED_RUST_BINARY_AT = now
             return cand
-    found = shutil.which("obsidian-core")
+    found = shutil.which("astren-core")
     if found:
         _CACHED_RUST_BINARY = Path(found)
+        _CACHED_RUST_BINARY_AT = now
         return _CACHED_RUST_BINARY
     _CACHED_RUST_BINARY = None
+    _CACHED_RUST_BINARY_AT = now
     return None
 
 
@@ -104,6 +144,11 @@ RUST_CAPABILITIES: tuple[str, ...] = (
     "scan-screenshots",
     "verify-dir",
     "batch-rpc",
+    "astren-launch-info",
+    "astren-launch-plan",
+    "astren-launch-install",
+    "astren-launch-verify",
+    "astren-launch-cmd",
 )
 
 
@@ -137,13 +182,16 @@ def install_rust_toolchain(log_cb: Callable[[str], None] | None = None) -> bool:
             except Exception:
                 pass
 
-    _log("[Obsidian Rust] Downloading official Rust toolchain (rustup)...")
+    _log("[Astren Rust] Downloading official Rust toolchain (rustup)...")
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     try:
         with tempfile.TemporaryDirectory(prefix="obs_rustup_") as tmp_dir:
             tmp = Path(tmp_dir)
             if os.name == "nt":
-                url = "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe"
+                import platform as _plat
+                _arch = (_plat.machine() or "amd64").lower()
+                _target = "aarch64-pc-windows-msvc" if _arch in ("arm64", "aarch64") else "x86_64-pc-windows-msvc"
+                url = f"https://static.rust-lang.org/rustup/dist/{_target}/rustup-init.exe"
                 installer = tmp / "rustup-init.exe"
                 with requests.get(url, stream=True, timeout=(10, 60)) as resp:
                     resp.raise_for_status()
@@ -177,7 +225,7 @@ def install_rust_toolchain(log_cb: Callable[[str], None] | None = None) -> bool:
                     "stable",
                     "--no-modify-path",
                 ]
-            _log("[Obsidian Rust] Installing minimal Rust compiler...")
+            _log("[Astren Rust] Installing minimal Rust compiler...")
             res = subprocess.run(
                 cmd,
                 capture_output=True,
@@ -187,10 +235,10 @@ def install_rust_toolchain(log_cb: Callable[[str], None] | None = None) -> bool:
             )
             ok = res.returncode == 0 and _find_cargo_binary() is not None
             if ok:
-                _log("[Obsidian Rust] Rust toolchain installed successfully.")
+                _log("[Astren Rust] Rust toolchain installed successfully.")
             return ok
     except Exception as exc:
-        _log(f"[Obsidian Rust] Auto-install skipped: {exc}")
+        _log(f"[Astren Rust] Auto-install skipped: {exc}")
         return False
 
 
@@ -198,7 +246,7 @@ def ensure_rust_core_ready(
     auto_install: bool = False,
     log_cb: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """Ensure native Rust `obsidian-core` is available, auto-installing Rust and building if needed."""
+    """Ensure native Rust `astren-core` is available, auto-installing Rust and building if needed."""
     global _RUST_INSTALL_ATTEMPTED
     with _RUST_BUILD_LOCK:
         if find_rust_core_binary() is not None:
@@ -220,12 +268,14 @@ def ensure_rust_core_ready(
 
         if log_cb:
             try:
-                log_cb("[Obsidian Rust] Compiling native obsidian-core accelerator...")
+                log_cb("[Astren Rust] Compiling native astren-core accelerator...")
             except Exception:
                 pass
         env = os.environ.copy()
         cargo_bin_dir = str(cargo.parent)
         env["PATH"] = f"{cargo_bin_dir}{os.pathsep}{env.get('PATH', '')}"
+        if not env.get("RUSTFLAGS"):
+            env["RUSTFLAGS"] = "-C target-cpu=native"
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
         try:
             res = subprocess.run(
@@ -241,6 +291,7 @@ def ensure_rust_core_ready(
                 exe = _rust_exe_name()
                 built = _PROJECT_ROOT / "rust_core" / "target" / "release" / exe
                 if built.is_file():
+                    invalidate_rust_core_cache()
                     for dest_dir in (_PROJECT_ROOT / "bin", APP_DIR / "bin"):
                         try:
                             dest_dir.mkdir(parents=True, exist_ok=True)
@@ -252,7 +303,7 @@ def ensure_rust_core_ready(
                             pass
                     if log_cb:
                         try:
-                            log_cb("[Obsidian Rust] Native obsidian-core ready and active.")
+                            log_cb("[Astren Rust] Native astren-core ready and active.")
                         except Exception:
                             pass
         except Exception:
@@ -267,7 +318,7 @@ def rust_download_batch(
     on_progress: Callable[[dict[str, Any]], None] | None = None,
     on_proc: Callable[[subprocess.Popen[str] | None], None] | None = None,
 ) -> dict[str, Any] | None:
-    """Run high-speed parallel batch download using native Rust obsidian-core."""
+    """Run high-speed parallel batch download using native Rust astren-core."""
     binary = find_rust_core_binary()
     if binary is None:
         return None
@@ -378,7 +429,7 @@ def rust_verify_files(items: list[dict[str, Any]], workers: int = 8) -> list[dic
 
 
 def rust_fetch_json(url: str, timeout_ms: int = 12000) -> Any | None:
-    """Fetch and parse a JSON URL directly via native Rust ureq if obsidian-core is available."""
+    """Fetch and parse a JSON URL directly via native Rust ureq if astren-core is available."""
     binary = find_rust_core_binary()
     if binary is None or not url:
         return None
@@ -398,7 +449,7 @@ def rust_fetch_json(url: str, timeout_ms: int = 12000) -> Any | None:
 
 
 def rust_ping_servers(addresses: list[str], timeout: float = 2.0) -> dict[str, dict[str, Any]] | None:
-    """Ping Minecraft servers concurrently via native Rust obsidian-core if compiled."""
+    """Ping Minecraft servers concurrently via native Rust astren-core if compiled."""
     binary = find_rust_core_binary()
     if binary is None or not addresses:
         return None
@@ -440,7 +491,7 @@ def rust_scan_mods(mods_dir: Path) -> list[dict[str, Any]] | None:
 
 
 def rust_hash_file(path: Path) -> dict[str, Any] | None:
-    """Compute SHA-1 and byte size of a file via native Rust obsidian-core."""
+    """Compute SHA-1 and byte size of a file via native Rust astren-core."""
     binary = find_rust_core_binary()
     if binary is None or not path.is_file():
         return None
@@ -461,7 +512,7 @@ def rust_hash_file(path: Path) -> dict[str, Any] | None:
 
 
 def rust_scan_packs(packs_dir: Path) -> list[dict[str, Any]] | None:
-    """Scan resourcepacks or shaderpacks directory via native Rust obsidian-core."""
+    """Scan resourcepacks or shaderpacks directory via native Rust astren-core."""
     binary = find_rust_core_binary()
     if binary is None or not packs_dir.is_dir():
         return None
@@ -482,7 +533,7 @@ def rust_scan_packs(packs_dir: Path) -> list[dict[str, Any]] | None:
 
 
 def rust_archive_dir(src_dir: Path, dst_zip: Path, prefix: str = "") -> dict[str, Any] | None:
-    """Compress a directory atomically into a .zip archive via native Rust obsidian-core."""
+    """Compress a directory atomically into a .zip archive via native Rust astren-core."""
     binary = find_rust_core_binary()
     if binary is None or not src_dir.is_dir():
         return None
@@ -537,7 +588,7 @@ def rust_hash_batch(paths: list[Path | str], workers: int = 8) -> list[dict[str,
 
 
 def rust_safe_extract_zip(zip_path: Path, dest_dir: Path) -> dict[str, Any] | None:
-    """Extract a ZIP archive safely (Zip Slip + symlink guarded) via native Rust obsidian-core.
+    """Extract a ZIP archive safely (Zip Slip + symlink guarded) via native Rust astren-core.
 
     Returns None when Rust binary is unavailable (caller falls back to Python).
     Raises ValueError if the Rust binary rejects an unsafe archive entry.
@@ -571,7 +622,7 @@ def rust_safe_extract_zip(zip_path: Path, dest_dir: Path) -> dict[str, Any] | No
 
 
 def rust_extract_natives(native_jars: list[tuple[Path, list[str]]], natives_dir: Path) -> dict[str, Any] | None:
-    """Extract LWJGL/Minecraft native libraries via native Rust obsidian-core."""
+    """Extract LWJGL/Minecraft native libraries via native Rust astren-core."""
     binary = find_rust_core_binary()
     if binary is None or not native_jars:
         return None
@@ -645,7 +696,7 @@ def rust_dir_stats(directory: Path) -> dict[str, Any] | None:
 
 
 def rust_analyze_crash(lines: list[str], exit_code: int) -> dict[str, Any] | None:
-    """Analyze Minecraft crash log tail via native Rust obsidian-core."""
+    """Analyze Minecraft crash log tail via native Rust astren-core."""
     binary = find_rust_core_binary()
     if binary is None or exit_code == 0:
         return None
@@ -735,11 +786,110 @@ def rust_tune_options(options_path: Path, kv: dict[str, str]) -> dict[str, Any] 
 
 
 
+class _RustDaemonClient:
+    """Persistent warm astren-core daemon eliminating per-call OS spawn overhead (50x-150x faster)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen[str] | None = None
+        self._exe_str: str = ""
+        self._disabled: bool = False
+
+    def _close_locked(self) -> None:
+        proc = self._proc
+        self._proc = None
+        self._exe_str = ""
+        if proc is not None:
+            try:
+                if proc.stdin:
+                    proc.stdin.write("quit\n")
+                    proc.stdin.flush()
+            except Exception:
+                pass
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_locked()
+
+    def call(self, exe: Path, args: list[str]) -> dict[str, Any] | None:
+        if self._disabled:
+            return None
+        exe_s = str(exe)
+        with self._lock:
+            if self._proc is None or self._proc.poll() is not None or self._exe_str != exe_s:
+                self._close_locked()
+                try:
+                    self._proc = subprocess.Popen(
+                        [exe_s, "daemon"],
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        bufsize=1,
+                        creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0),
+                    )
+                    self._exe_str = exe_s
+                except Exception:
+                    self._disabled = True
+                    return None
+            proc = self._proc
+            if not proc or not proc.stdin or not proc.stdout:
+                return None
+            try:
+                from .fast_json import dumps as _fdumps, loads as _floads
+                payload = _fdumps({"args": [str(a) for a in args]}, indent=False)
+                proc.stdin.write(payload + "\n")
+                proc.stdin.flush()
+                line = proc.stdout.readline()
+                if not line:
+                    self._close_locked()
+                    return None
+                data = _floads(line.strip())
+                return data if isinstance(data, dict) else None
+            except Exception:
+                self._close_locked()
+                return None
+
+
+_RUST_DAEMON = _RustDaemonClient()
+atexit.register(_RUST_DAEMON.close)
+
+
+def warm_rust_daemon() -> bool:
+    """Pre-warm the persistent astren-core daemon so the first UI/launch call completes in <1ms."""
+    exe = find_rust_core_binary()
+    if not exe:
+        return False
+    res = _RUST_DAEMON.call(exe, ["version"])
+    return bool(isinstance(res, dict) and res.get("engine") == "rust")
+
+
 def _run_rust_json(args: list[str], timeout: int = 15) -> dict[str, Any] | None:
-    """Invoke obsidian-core with `args` and parse JSON object from stdout."""
+    """Invoke astren-core via persistent warm daemon (falling back to one-shot subprocess)."""
     exe = find_rust_core_binary()
     if not exe:
         return None
+    # Fast-path: use warm daemon for short non-streaming commands
+    if timeout <= 20:
+        res = _RUST_DAEMON.call(exe, args)
+        if res is not None:
+            return res
     try:
         proc = subprocess.run(
             [str(exe), *args],
@@ -945,3 +1095,345 @@ def rust_ui_format_console(lines: list[str]) -> dict[str, Any] | None:
 def rust_ui_format_stats(downloads: int = 0, byte_size: int = 0, playtime_sec: int = 0) -> dict[str, Any] | None:
     """Format downloads, byte size, and playtime natively via Rust ui_engine."""
     return _run_rust_json(["ui-format-stats", str(int(downloads)), str(int(byte_size)), str(int(playtime_sec))], timeout=5)
+
+
+def rust_shifter_fingerprint(version: str, res_dir: Path, source_dirs: list[Path]) -> str | None:
+    """Native Rust SHA-256 fingerprint for AstrenShifter Java sources & resources."""
+    data = _run_rust_json(
+        ["shifter-fingerprint", str(version), str(res_dir), *(str(d) for d in source_dirs)],
+        timeout=10,
+    )
+    if data and data.get("ok") and data.get("fingerprint"):
+        return str(data["fingerprint"])
+    return None
+
+
+def rust_shifter_heal_keybinds(game_dir: Path, mc_version: str) -> bool | None:
+    """Native Rust stale AstrenShifter keybind healer for options.txt."""
+    data = _run_rust_json(["shifter-heal-keybinds", str(game_dir), str(mc_version)], timeout=5)
+    if data and data.get("ok"):
+        return bool(data.get("changed", False))
+    return None
+
+
+def rust_shifter_resolve_jar(mc_version: str, loader: str, search_dirs: list[Path]) -> Path | None:
+    """Native Rust AstrenShifter JAR resolver."""
+    data = _run_rust_json(
+        ["shifter-resolve-jar", str(mc_version), str(loader), *(str(d) for d in search_dirs)],
+        timeout=5,
+    )
+    if data and data.get("ok") and data.get("jar"):
+        p = Path(str(data["jar"]))
+        if p.is_file():
+            return p
+    return None
+
+
+def rust_shifter_find_javac(java_path: str | Path | None = None, minecraft_dir: Path | None = None) -> str | None:
+    """Native Rust cross-platform JDK javac locator."""
+    data = _run_rust_json(
+        ["shifter-find-javac", str(java_path or ""), str(minecraft_dir or "")],
+        timeout=8,
+    )
+    if data and data.get("ok") and data.get("javac"):
+        return str(data["javac"])
+    return None
+
+
+def rust_detect_mod_conflicts(mods_dir: Path) -> dict[str, Any] | None:
+    """Native Rust parallel ZIP/JSON mod conflict detector."""
+    data = _run_rust_json(["detect-mod-conflicts", str(mods_dir)], timeout=15)
+    if data and data.get("ok"):
+        return data
+    return None
+
+
+def rust_bench_cpu_quick() -> dict[str, Any] | None:
+    """Native Rust fast CPU throughput probe for ULTRA-PERF Lab."""
+    data = _run_rust_json(["bench-cpu-quick"], timeout=5)
+    if data and data.get("ok"):
+        return data
+    return None
+
+
+def rust_horizon_detect(runtimes_dir: Path | str | None = None) -> dict[str, Any] | None:
+    """Detect installed Horizon (Rust) binary natively via astren-core."""
+    args = ["horizon-detect"]
+    if runtimes_dir is not None:
+        args.append(str(runtimes_dir))
+    return _run_rust_json(args, timeout=5)
+
+
+def rust_horizon_perf_env(
+    os_kind: str,
+    cpu_cores: int,
+    disable_vsync: bool = True,
+    discrete_gpu: bool = True,
+) -> dict[str, Any] | None:
+    """Build hardware-tuned Horizon wgpu/Rayon/GPU env vars natively via astren-core."""
+    return _run_rust_json(
+        [
+            "horizon-perf-env",
+            str(os_kind),
+            str(max(1, int(cpu_cores))),
+            "1" if disable_vsync else "0",
+            "1" if discrete_gpu else "0",
+        ],
+        timeout=5,
+    )
+
+
+def rust_horizon_tune_options(
+    game_dir: Path | str,
+    total_ram_mb: int = 8192,
+    cpu_cores: int = 4,
+    disable_vsync: bool = True,
+) -> dict[str, Any] | None:
+    """Tune Horizon's options.txt natively via astren-core preserving user keybinds."""
+    return _run_rust_json(
+        [
+            "horizon-tune-options",
+            str(game_dir),
+            str(max(512, int(total_ram_mb))),
+            str(max(1, int(cpu_cores))),
+            "1" if disable_vsync else "0",
+        ],
+        timeout=8,
+    )
+
+
+def rust_horizon_search_mods(
+    query: str = "",
+    project_type: str = "all",
+    category: str = "all",
+    sort_by: str = "downloads",
+    offset: int = 0,
+    limit: int = 20,
+) -> dict[str, Any] | None:
+    """Search the official Horizon Mods Registry natively via astren-core."""
+    return _run_rust_json(
+        [
+            "horizon-search-mods",
+            str(query or ""),
+            str(project_type or "all"),
+            str(category or "all"),
+            str(sort_by or "downloads"),
+            str(max(0, int(offset))),
+            str(max(1, min(100, int(limit)))),
+        ],
+        timeout=15,
+    )
+
+
+def rust_build_launch_cmd(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Build Minecraft launch argv natively in Rust (version JSON + inheritsFrom + classpath + rules)."""
+    res = _run_rust_json(["build-launch-cmd", json.dumps(payload)], timeout=10)
+    if isinstance(res, dict) and res.get("ok") and isinstance(res.get("cmd"), list) and res["cmd"]:
+        return res
+    return None
+
+
+def rust_preflight_audit(
+    mc_dir: Path | str,
+    version_id: str,
+    game_dir: Path | str,
+    java_exe: str = "",
+) -> dict[str, Any] | None:
+    """Run single-pass native Rust pre-launch integrity & mod-conflict audit."""
+    args = ["preflight-audit", str(mc_dir), str(version_id), str(game_dir)]
+    if java_exe:
+        args.append(str(java_exe))
+    res = _run_rust_json(args, timeout=10)
+    if isinstance(res, dict) and "issues" in res:
+        return res
+    return None
+
+
+def rust_discover_java(managed_dir: Path | str | None = None) -> list[dict[str, Any]] | None:
+    """Discover local Java runtimes natively in Rust across managed runtimes, JAVA_HOME, PATH, and OS dirs."""
+    args = ["discover-java"]
+    if managed_dir is not None:
+        args.append(str(managed_dir))
+    res = _run_rust_json(args, timeout=12)
+    if isinstance(res, dict) and res.get("ok") and isinstance(res.get("installs"), list):
+        return res["installs"]
+    return None
+
+
+def rust_check_github_release(repo: str, current_version: str) -> dict[str, Any] | None:
+    """Check latest GitHub release natively in Rust via ureq TLS."""
+    res = _run_rust_json(["check-github-release", str(repo), str(current_version)], timeout=12)
+    if isinstance(res, dict) and res.get("ok"):
+        return res
+    return None
+
+
+def rust_astren_launch_info() -> dict[str, Any] | None:
+    """Query native AstrenLaunch engine capabilities and invariants from astren-core."""
+    res = _run_rust_json(["astren-launch-info"], timeout=5)
+    if isinstance(res, dict) and res.get("ok"):
+        return res
+    return None
+
+
+def rust_astren_launch_plan(
+    mc_dir: Path | str,
+    mc_version: str,
+    loader: str = "fabric",
+    loader_version: str = "",
+) -> dict[str, Any] | None:
+    """Build a dry-run AstrenLaunch installation plan natively in Rust (1.20+ modded-only)."""
+    args = ["astren-launch-plan", str(mc_version), str(loader), str(mc_dir)]
+    return _run_rust_json(args, timeout=25)
+
+
+def rust_astren_launch_install(
+    mc_dir: Path | str,
+    mc_version: str,
+    loader: str = "fabric",
+    loader_version: str = "",
+    concurrency: int = 0,
+    java_exe: str = "",
+    progress_cb: Callable[[str, int, int], None] | None = None,
+    cancel_event: threading.Event | None = None,
+    timeout: int = 600,
+) -> dict[str, Any] | None:
+    """Install a modded MC 1.20+ version natively via AstrenLaunch Rust worker pool with live stderr progress."""
+    binary = find_rust_core_binary()
+    if binary is None:
+        return None
+    cmd = [
+        str(binary),
+        "astren-launch-install",
+        str(mc_version),
+        str(loader),
+        str(mc_dir),
+        str(0 if int(concurrency) <= 0 else max(2, min(32, int(concurrency)))),
+        str(java_exe or ""),
+        str(loader_version or ""),
+    ]
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=creationflags,
+        )
+    except OSError:
+        return None
+
+    def _drain_stderr() -> None:
+        if proc.stderr is None:
+            return
+        for raw_line in proc.stderr:
+            line = raw_line.strip()
+            if not line or progress_cb is None:
+                continue
+            try:
+                evt = json.loads(line)
+                if isinstance(evt, dict) and (evt.get("type") == "progress" or evt.get("event") == "progress"):
+                    stage = str(evt.get("stage") or "Installing...")
+                    cur = int(evt.get("current") or 0)
+                    tot = int(evt.get("total") or 100)
+                    progress_cb(stage, cur, tot)
+            except Exception:
+                continue
+
+    out_chunks: list[str] = []
+
+    def _drain_stdout() -> None:
+        if proc.stdout is None:
+            return
+        try:
+            out_chunks.append(proc.stdout.read())
+        except Exception:
+            pass
+
+    err_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    out_thread = threading.Thread(target=_drain_stdout, daemon=True)
+    err_thread.start()
+    out_thread.start()
+    deadline = time.monotonic() + max(1.0, float(timeout))
+    cancelled = False
+    timed_out = False
+    try:
+        while proc.poll() is None:
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+                try:
+                    proc.wait(timeout=1.5)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                break
+            if time.monotonic() >= deadline:
+                timed_out = True
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                break
+            time.sleep(0.08)
+    finally:
+        err_thread.join(timeout=1.0)
+        out_thread.join(timeout=1.0)
+
+    if cancelled:
+        return {"ok": False, "cancelled": True, "error": "AstrenLaunch Rust install cancelled by user"}
+    if timed_out:
+        return {"ok": False, "error": "AstrenLaunch Rust install timed out"}
+    stdout_text = "".join(out_chunks)
+
+    out = (stdout_text or "").strip()
+    if not out:
+        return None
+    try:
+        data = json.loads(out)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def rust_astren_launch_verify(
+    mc_dir: Path | str,
+    version_id: str,
+) -> dict[str, Any] | None:
+    """Verify an installed modded Minecraft 1.20+ profile in parallel via Rust SHA-1."""
+    return _run_rust_json(["astren-launch-verify", str(mc_dir), str(version_id)], timeout=30)
+
+
+def rust_astren_launch_cmd(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Build launch argv via AstrenLaunch Rust command builder over stdin (keeps tokens off argv)."""
+    binary = find_rust_core_binary()
+    if binary is None:
+        return None
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    try:
+        proc = subprocess.run(
+            [str(binary), "astren-launch-cmd", "--stdin"],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            creationflags=creationflags,
+        )
+        if proc.returncode != 0 or not proc.stdout:
+            return None
+        res = json.loads(proc.stdout)
+        if isinstance(res, dict) and res.get("ok") and isinstance(res.get("cmd"), list) and res["cmd"]:
+            return res
+    except Exception:
+        return None
+    return None

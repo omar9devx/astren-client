@@ -1,10 +1,11 @@
 [package]
-name = "obsidian-core"
-version = "2.4.0"
-edition = "2021"
+name = "astren-core"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.85"
 license = "MIT"
-authors = ["Obsidian Client Contributors"]
-description = "Native 34-command Rust core for Obsidian Client: parallel downloads, asset auditing, GPU/disk probing, .mrpack & NBT parsing, mod conflict detection, SHA-1/256 verification, and batch RPC"
+authors = ["Astren Client Contributors"]
+description = "Native 65-command Rust core for Astren Client with AstrenLaunch (1.20+ modded-only parallel installer, SHA-1 verifier, and launch command builder), asset auditing, GPU/disk probing, .mrpack & NBT parsing, mod conflict detection, and batch RPC"
 
 [dependencies]
 base64 = "0.22"
@@ -16,9 +17,9 @@ ureq = { version = "2.10", default-features = false, features = ["tls", "gzip"] 
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
 
 [profile.release]
-opt-level = "z"
+opt-level = 3
 lto = "thin"
-codegen-units = 8
+codegen-units = 4
 strip = true
 panic = "abort"
 
@@ -39,3 +40,20 @@ opt-level = 3
 
 [profile.release.package.simd-adler32]
 opt-level = 3
+
+[profile.release-fast]
+strip = "symbols"
+panic = "abort"
+inherits = "release"
+opt-level = 2
+lto = "off"
+codegen-units = 16
+incremental = true
+
+[profile.release-max]
+inherits = "release"
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"

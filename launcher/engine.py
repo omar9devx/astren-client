@@ -1,4 +1,4 @@
-"""Obsidian Boost Engine: Ultra-Fast Minecraft Core, 6 JVM Presets, 1-Click FPS Mod Suite, Mod Manager & Quick-Join."""
+"""Astren Boost Engine: Ultra-Fast Minecraft Core, 6 JVM Presets, 1-Click FPS Mod Suite, Mod Manager & Quick-Join."""
 
 from __future__ import annotations
 
@@ -6,14 +6,11 @@ import gc
 import hashlib
 from collections import deque
 import json
-import shlex
 import os
-import platform
 import re
 import shutil
 import stat
 import subprocess
-import sys
 import threading
 import tempfile
 import time
@@ -25,20 +22,29 @@ from typing import Any, Callable
 
 from .apis import (
     FPS_BOOST_SUITE,
-    HTTP_SESSION,
     fetch_curseforge_files_batch,
     fetch_mojang_versions,
     resolve_modrinth_latest_file,
     resolve_modrinth_version_file,
 )
 from .auth import AuthManager
-from .config import CACHE_DIR, DEFAULT_SYSTEM_RAM_MB, INSTANCES_DIR, MINECRAFT_DIR, ConfigStore, FEATURED_CRACKED_SERVERS, PARTNER_SERVERS
+from launcher.horizon_runtime import (
+    HORIZON_LOADER_ID,
+    HORIZON_TARGET_MC_VERSION,
+    build_horizon_launch_plan,
+    detect_horizon_install,
+    ensure_horizon_installed,
+    ensure_horizon_resources_prepared,
+    install_horizon_mod as _install_horizon_mod,
+)
+from .config import CACHE_DIR, INSTANCES_DIR, MINECRAFT_DIR, ConfigStore, FEATURED_CRACKED_SERVERS, PARTNER_SERVERS
 from .java_manager import JavaManager, recommend_java_major
 from .crash_doctor import analyze_crash_log, ping_servers_batch
 from .discord_rpc import parse_server_from_log_line
 from .download_manager import DownloadCancelledError, DownloadManager
 from .game_installer import GameInstaller
-from .rust_bridge import get_rust_core_status, rust_archive_dir, rust_clean_cache, rust_dedup_mods, rust_dir_stats, rust_fetch_json, rust_hash_batch, rust_hash_file, rust_parse_servers_dat, rust_ping_servers, rust_prune_backups, rust_safe_extract_zip, rust_scan_instances, rust_scan_mods, rust_scan_packs, rust_scan_screenshots, rust_scan_worlds, rust_search_logs, rust_verify_dir, rust_verify_files
+from .astren_launch import AstrenLaunch, validate_modded_loader
+from .rust_bridge import rust_archive_dir, rust_clean_cache, rust_dedup_mods, rust_dir_stats, rust_fetch_json, rust_hash_file, rust_parse_servers_dat, rust_ping_servers, rust_prune_backups, rust_safe_extract_zip, rust_scan_instances, rust_scan_mods, rust_scan_packs, rust_scan_screenshots, rust_scan_worlds, rust_search_logs, rust_verify_dir, rust_verify_files
 from .platform_utils import is_linux, is_macos, is_windows
 from .skins import SkinManager
 from .validators import validate_english_name, validate_server_address
@@ -46,8 +52,8 @@ from .validators import validate_english_name, validate_server_address
 from launcher.fps_optimizer import (  # noqa: F401 — modular FPS engine re-exports
     AIKAR_FLAGS,
     FPS_FLAGS,
-    OBSIDIAN_MUTE_MUSIC_MOD,
-    OBSIDIAN_MUTE_MUSIC_PACK,
+    ASTREN_MUTE_MUSIC_MOD,
+    ASTREN_MUTE_MUSIC_PACK,
     _backup_options_file,
     _dedupe_flags,
     _detect_nvidia_driver_major,
@@ -59,6 +65,7 @@ from launcher.fps_optimizer import (  # noqa: F401 — modular FPS engine re-exp
     compute_chunk_builder_threads,
     configure_macos_launch_env,
     configure_windows_gpu_and_fullscreen,
+    set_windows_high_res_timer,
     apply_graphics_api_preference,
     check_renderer_mod_status,
     ensure_baseline_fps_options,
@@ -69,6 +76,7 @@ from launcher.fps_optimizer import (  # noqa: F401 — modular FPS engine re-exp
     get_fps_optimization_summary,
     probe_java_runtime,
     validate_and_filter_jvm_flags,
+    migrate_dynamic_fps_power_states,
     restore_options_backup,
     tune_performance_mod_configs,
 )
@@ -143,12 +151,6 @@ def _quarantine_encrypting_hang_mods(mods_dir: Path) -> list[str]:
     return disabled
 
 
-def _mll():
-    import minecraft_launcher_lib as mll
-
-    return mll
-
-
 def _scan_installed_version_ids(minecraft_dir: Path) -> set[str]:
     versions_dir = minecraft_dir / "versions"
     if not versions_dir.is_dir():
@@ -164,6 +166,8 @@ def _scan_installed_version_ids(minecraft_dir: Path) -> set[str]:
     return found
 
 
+MIN_SUPPORTED_MC_VERSION = "1.20"
+
 CURATED_MC_VERSIONS: list[dict[str, str]] = [
     {"id": "26.4", "type": "release", "releaseTime": "2026-12-01T00:00:00+00:00", "tag": "Next-Gen"},
     {"id": "26.3", "type": "release", "releaseTime": "2026-09-15T00:00:00+00:00", "tag": "Next-Gen"},
@@ -176,73 +180,66 @@ CURATED_MC_VERSIONS: list[dict[str, str]] = [
     {"id": "1.20.6", "type": "release", "releaseTime": "2024-04-29T00:00:00+00:00", "tag": ""},
     {"id": "1.20.4", "type": "release", "releaseTime": "2023-12-07T00:00:00+00:00", "tag": "SMP"},
     {"id": "1.20.1", "type": "release", "releaseTime": "2023-06-12T00:00:00+00:00", "tag": "Modding Gold"},
-    {"id": "1.19.4", "type": "release", "releaseTime": "2023-03-14T00:00:00+00:00", "tag": ""},
-    {"id": "1.18.2", "type": "release", "releaseTime": "2022-02-28T00:00:00+00:00", "tag": "Caves"},
-    {"id": "1.17.1", "type": "release", "releaseTime": "2021-07-06T00:00:00+00:00", "tag": ""},
-    {"id": "1.16.5", "type": "release", "releaseTime": "2021-01-15T00:00:00+00:00", "tag": "Nether SMP"},
-    {"id": "1.12.2", "type": "release", "releaseTime": "2017-09-18T00:00:00+00:00", "tag": "Classic Modded"},
-    {"id": "1.8.9", "type": "release", "releaseTime": "2015-12-09T00:00:00+00:00", "tag": "PvP Classic"},
 ]
+
+
+def is_supported_mc_version(mc_version: str) -> bool:
+    """Return True only for Minecraft 1.20.0+ (including 1.20.x, 1.21.x, 26.x+, and 23w12a+ snapshots)."""
+    v = (mc_version or "").strip()
+    if not v:
+        return False
+    m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?", v)
+    if m:
+        major, minor = int(m.group(1)), int(m.group(2))
+        return major >= 26 or (major == 1 and minor >= 20)
+    m_snap = re.match(r"^(\d{2})w(\d{2})", v)
+    if m_snap:
+        yr, wk = int(m_snap.group(1)), int(m_snap.group(2))
+        return yr > 23 or (yr == 23 and wk >= 12)
+    return False
 _CURATED_TAGS = {item["id"]: item["tag"] for item in CURATED_MC_VERSIONS if item.get("tag")}
 
 
 def classify_mc_version(mc_version: str) -> dict[str, Any]:
-    """Return era, recommended Java major, and supported mod loaders for any MC version (1.8.9 to 26.4+)."""
+    """Return era, recommended Java major, and supported mod loaders for MC 1.20+ (1.20.0 to 26.4+)."""
     v = (mc_version or "").strip()
+    supported = is_supported_mc_version(v)
     java_major = recommend_java_major(v)
-    era = "legacy"
-    loaders = ["vanilla"]
+    era = "unsupported"
+    loaders: list[str] = []
 
-    m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?", v)
-    if m:
-        major = int(m.group(1))
-        minor = int(m.group(2))
-        patch = int(m.group(3) or 0)
-        if major >= 26:
-            era = "nextgen"
-            loaders = ["vanilla", "fabric", "neoforge", "forge", "quilt"]
-        elif major == 1:
-            if minor >= 20:
-                era = "modern"
-                loaders = ["vanilla", "fabric", "neoforge", "forge", "quilt"] if (minor > 20 or patch >= 1) else ["vanilla", "fabric", "forge", "quilt"]
-            elif minor >= 13:
-                era = "mid"
-                loaders = ["vanilla", "fabric", "forge", "quilt"] if minor >= 14 else ["vanilla", "forge"]
-            elif minor >= 8:
-                era = "classic"
-                loaders = ["vanilla", "forge"]
-            else:
-                era = "legacy"
-                loaders = ["vanilla"]
-    else:
-        m_snap = re.match(r"^(\d{2})w", v)
-        if m_snap:
-            yr = int(m_snap.group(1))
-            if yr >= 26:
+    if supported:
+        m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?", v)
+        if m:
+            major = int(m.group(1))
+            minor = int(m.group(2))
+            patch = int(m.group(3) or 0)
+            if major >= 26:
                 era = "nextgen"
-                loaders = ["vanilla", "fabric", "neoforge", "quilt"]
-            elif yr >= 23:
+                loaders = ["fabric", "neoforge", "forge", "quilt"]
+            elif major == 1 and minor >= 20:
                 era = "modern"
-                loaders = ["vanilla", "fabric", "neoforge", "quilt"]
-            elif yr >= 19:
-                era = "mid"
-                loaders = ["vanilla", "fabric", "quilt"]
-            else:
-                era = "classic"
-                loaders = ["vanilla"]
+                loaders = ["fabric", "neoforge", "forge", "quilt"] if (minor > 20 or patch >= 1) else ["fabric", "forge", "quilt"]
+        else:
+            m_snap = re.match(r"^(\d{2})w", v)
+            if m_snap:
+                yr = int(m_snap.group(1))
+                era = "nextgen" if yr >= 26 else "modern"
+                loaders = ["fabric", "neoforge", "quilt"]
 
     return {
+        "supported": supported,
         "era": era,
         "recommended_java": java_major,
         "supported_loaders": loaders,
-        "quick_play": _supports_quick_play(v),
+        "quick_play": _supports_quick_play(v) if supported else False,
         "popular_tag": _CURATED_TAGS.get(v, ""),
     }
 
 
 
 
-OBSIDIAN_ULTRA_G1_FLAGS = [
+ASTREN_ULTRA_G1_FLAGS = [
     "-XX:+UnlockExperimentalVMOptions",
     "-XX:+UseG1GC",
     "-XX:+ParallelRefProcEnabled",
@@ -337,8 +334,7 @@ def _valid_downloaded_mod(path: Path, expected_sha1: str = "") -> bool:
         return False
 
 
-INTERNAL_MOD_FILENAME = "obsidianclient-core-internal.jar"
-INTERNAL_MOD_ASSET = Path(__file__).resolve().parent / "assets" / INTERNAL_MOD_FILENAME
+INTERNAL_MOD_FILENAME = "astrenclient-core-internal.jar"
 
 
 def _is_internal_obsidian_mod(filename: str) -> bool:
@@ -346,8 +342,8 @@ def _is_internal_obsidian_mod(filename: str) -> bool:
     return low in (
         INTERNAL_MOD_FILENAME,
         f"{INTERNAL_MOD_FILENAME}.disabled",
-        OBSIDIAN_MUTE_MUSIC_MOD,
-        f"{OBSIDIAN_MUTE_MUSIC_MOD}.disabled",
+        ASTREN_MUTE_MUSIC_MOD,
+        f"{ASTREN_MUTE_MUSIC_MOD}.disabled",
     )
 
 
@@ -365,48 +361,9 @@ def supports_obsidian_internal_mod(mc_version: str, loader: str) -> bool:
     return bool(snapshot and int(snapshot.group(1)) >= 24)
 
 
-def ensure_obsidian_internal_mod(game_dir: Path, mc_version: str, loader: str) -> dict[str, Any]:
-    """Install/enforce required internal ObsidianClient mod on 1.20+ modded profiles; remove on vanilla or <1.20."""
-    mods_dir = Path(game_dir) / "mods"
-    target = mods_dir / INTERNAL_MOD_FILENAME
-    disabled_target = mods_dir / f"{INTERNAL_MOD_FILENAME}.disabled"
-    if not supports_obsidian_internal_mod(mc_version, loader):
-        removed = False
-        for cand in (target, disabled_target):
-            if cand.exists():
-                try:
-                    cand.unlink(missing_ok=True)
-                    removed = True
-                except OSError:
-                    pass
-        return {"active": False, "supported": False, "removed": removed}
-
-    if not INTERNAL_MOD_ASSET.is_file():
-        raise RuntimeError("ObsidianClient internal core mod asset is missing and required for 1.20+ modded profiles.")
-
-    mods_dir.mkdir(parents=True, exist_ok=True)
-    if disabled_target.exists():
-        try:
-            disabled_target.unlink(missing_ok=True)
-        except OSError:
-            pass
-    asset_bytes = INTERNAL_MOD_ASSET.read_bytes()
-    expected_sha = hashlib.sha256(asset_bytes).hexdigest()
-    needs_write = not target.is_file() or target.stat().st_size != len(asset_bytes)
-    if not needs_write:
-        try:
-            current_sha = hashlib.sha256(target.read_bytes()).hexdigest()
-            needs_write = current_sha != expected_sha
-        except OSError:
-            needs_write = True
-    if needs_write:
-        target.write_bytes(asset_bytes)
-    return {"active": True, "supported": True, "path": str(target), "sha256": expected_sha[:12]}
-
-
 def read_obsidian_telemetry(game_dir: Path) -> dict[str, Any]:
-    """Read live telemetry written by ObsidianClient internal core mod."""
-    tele_path = Path(game_dir) / "obsidian-telemetry.json"
+    """Read live telemetry written by AstrenClient internal core mod."""
+    tele_path = Path(game_dir) / "astren-telemetry.json"
     if not tele_path.is_file():
         return {"present": False, "live": False}
     try:
@@ -422,132 +379,6 @@ def read_obsidian_telemetry(game_dir: Path) -> dict[str, Any]:
         return data
     except Exception:
         return {"present": False, "live": False}
-
-
-
-
-DEFAULT_SHIFT_GUI_CONFIG: dict[str, Any] = {
-    "menu_key": "RSHIFT",
-    "menu_key_code": 344,
-    "active_preset": "pvp_pro",
-    "hud_scale": 1.0,
-    "bg_opacity": 0.78,
-    "accent_color": "#9161FF",
-    "text_shadow": True,
-    "global_chroma": False,
-    "snap_grid": True,
-    "modules": {
-        # 1-11: HUD Telemetry
-        "fps": {"id": "fps", "category": "hud", "enabled": True, "x": 2, "y": 3, "scale": 1.0, "chroma": False, "bg": True, "shadow": True, "opts": {"show_frametime": True, "dynamic_color": True, "brackets": True}},
-        "cps": {"id": "cps", "category": "pvp", "enabled": True, "x": 2, "y": 11, "scale": 1.0, "chroma": False, "bg": True, "shadow": True, "opts": {"show_rmb": True, "separator": "|", "peak_indicator": True}},
-        "ping": {"id": "ping", "category": "hud", "enabled": True, "x": 2, "y": 19, "scale": 1.0, "chroma": False, "bg": True, "shadow": True, "opts": {"color_by_ms": True, "show_ms_suffix": True, "hide_singleplayer": False}},
-        "coords": {"id": "coords", "category": "hud", "enabled": True, "x": 2, "y": 27, "scale": 1.0, "chroma": False, "bg": True, "shadow": True, "opts": {"layout": "horizontal", "show_facing": True, "show_chunk": False}},
-        "direction": {"id": "direction", "category": "hud", "enabled": True, "x": 40, "y": 3, "scale": 1.0, "chroma": False, "bg": True, "shadow": True, "opts": {"style": "lunar_bar", "show_degrees": True, "marker_color": "#9161FF"}},
-        "biome": {"id": "biome", "category": "hud", "enabled": False, "x": 2, "y": 35, "scale": 0.9, "chroma": False, "bg": True, "shadow": True, "opts": {"color_by_biome": True, "show_icon": True}},
-        "clock": {"id": "clock", "category": "hud", "enabled": False, "x": 85, "y": 18, "scale": 0.9, "chroma": False, "bg": True, "shadow": True, "opts": {"format_24h": True, "show_seconds": False, "show_date": False}},
-        "server_ip": {"id": "server_ip", "category": "hud", "enabled": False, "x": 2, "y": 43, "scale": 0.9, "chroma": False, "bg": True, "shadow": True, "opts": {"show_port": False, "show_icon": True, "hide_singleplayer": True}},
-        "memory": {"id": "memory", "category": "hud", "enabled": False, "x": 82, "y": 26, "scale": 0.9, "chroma": False, "bg": True, "shadow": True, "opts": {"show_percent": True, "show_gb": True, "warn_percent": 80}},
-        "speedometer": {"id": "speedometer", "category": "hud", "enabled": False, "x": 2, "y": 51, "scale": 0.9, "chroma": False, "bg": True, "shadow": True, "opts": {"unit": "b/s", "include_vertical": False, "decimals": 2}},
-        "day_counter": {"id": "day_counter", "category": "hud", "enabled": False, "x": 2, "y": 59, "scale": 0.9, "chroma": False, "bg": True, "shadow": True, "opts": {"prefix": "Day", "show_phase_icon": True}},
-        # 12-22: PvP Combat
-        "keystrokes": {"id": "keystrokes", "category": "pvp", "enabled": True, "x": 80, "y": 3, "scale": 1.0, "chroma": False, "bg": True, "shadow": True, "opts": {"show_mouse": True, "show_spacebar": True, "show_cps_inside": True, "fade_ms": 60}},
-        "togglesprint": {"id": "togglesprint", "category": "pvp", "enabled": True, "x": 2, "y": 87, "scale": 1.0, "chroma": False, "bg": True, "shadow": True, "opts": {"auto_on_join": True, "fly_boost": 2, "hide_hud_text": False}},
-        "togglesneak": {"id": "togglesneak", "category": "pvp", "enabled": False, "x": 2, "y": 79, "scale": 1.0, "chroma": False, "bg": True, "shadow": True, "opts": {"sneak_in_gui": False, "hold_override": True, "hide_hud_text": False}},
-        "armor": {"id": "armor", "category": "pvp", "enabled": True, "x": 84, "y": 72, "scale": 1.0, "chroma": False, "bg": False, "shadow": True, "opts": {"orientation": "vertical", "durability_mode": "percent", "show_held_item": True, "low_alert": 20}},
-        "potions": {"id": "potions", "category": "pvp", "enabled": True, "x": 81, "y": 40, "scale": 1.0, "chroma": False, "bg": True, "shadow": True, "opts": {"show_duration": True, "blink_below_sec": 10, "compact_mode": False, "exclude_ambient": True}},
-        "combo": {"id": "combo", "category": "pvp", "enabled": True, "x": 2, "y": 67, "scale": 1.0, "chroma": False, "bg": True, "shadow": True, "opts": {"reset_after_sec": 3, "show_zero": False, "label_style": "Combo"}},
-        "reach": {"id": "reach", "category": "pvp", "enabled": True, "x": 2, "y": 75, "scale": 1.0, "chroma": False, "bg": True, "shadow": True, "opts": {"decimals": 2, "combat_only": True, "highlight_long_hit": True}},
-        "hit_color": {"id": "hit_color", "category": "pvp", "enabled": True, "x": 50, "y": 50, "scale": 1.0, "chroma": False, "bg": False, "shadow": True, "opts": {"tint_color": "#FF3B3B", "opacity": 0.35, "affect_armor": True}},
-        "item_counter": {"id": "item_counter", "category": "pvp", "enabled": False, "x": 68, "y": 84, "scale": 0.9, "chroma": False, "bg": True, "shadow": True, "opts": {"track_arrows": True, "track_gapples": True, "track_pearls": True, "track_potions": True}},
-        "scoreboard": {"id": "scoreboard", "category": "pvp", "enabled": True, "x": 82, "y": 54, "scale": 0.9, "chroma": False, "bg": True, "shadow": True, "opts": {"hide_red_numbers": True, "compact_padding": True, "bg_opacity": 0.45}},
-        "bossbar": {"id": "bossbar", "category": "pvp", "enabled": True, "x": 38, "y": 11, "scale": 0.9, "chroma": False, "bg": False, "shadow": True, "opts": {"hide_bar": False, "compact_text": True, "custom_color": "#9161FF"}},
-        # 23-29: Visuals
-        "zoom": {"id": "zoom", "category": "visuals", "enabled": True, "x": 50, "y": 50, "scale": 1.0, "chroma": False, "bg": False, "shadow": True, "opts": {"zoom_level": 4, "smooth_camera": True, "scroll_to_zoom": True, "zoom_key": "C"}},
-        "fullbright": {"id": "fullbright", "category": "visuals", "enabled": True, "x": 50, "y": 50, "scale": 1.0, "chroma": False, "bg": False, "shadow": True, "opts": {"gamma_percent": 1200, "night_vision_fallback": True, "nether_end_boost": True}},
-        "crosshair": {"id": "crosshair", "category": "visuals", "enabled": True, "x": 50, "y": 50, "scale": 1.0, "chroma": False, "bg": False, "shadow": True, "opts": {"style": "plus", "size": 8, "gap": 2, "dynamic_indicator": True}},
-        "time_changer": {"id": "time_changer", "category": "visuals", "enabled": False, "x": 50, "y": 50, "scale": 1.0, "chroma": False, "bg": False, "shadow": True, "opts": {"preset": "noon", "custom_ticks": 6000}},
-        "weather_changer": {"id": "weather_changer", "category": "visuals", "enabled": False, "x": 50, "y": 50, "scale": 1.0, "chroma": False, "bg": False, "shadow": True, "opts": {"weather": "clear", "disable_snow": True}},
-        "motion_blur": {"id": "motion_blur", "category": "visuals", "enabled": False, "x": 50, "y": 50, "scale": 1.0, "chroma": False, "bg": False, "shadow": True, "opts": {"strength": 25, "min_fps_cutoff": 60}},
-        "freelook": {"id": "freelook", "category": "visuals", "enabled": True, "x": 50, "y": 50, "scale": 1.0, "chroma": False, "bg": False, "shadow": True, "opts": {"key": "ALT", "invert_pitch": False, "smooth_return": True}},
-        # 30-33: Utility
-        "autogg": {"id": "autogg", "category": "utility", "enabled": True, "x": 50, "y": 50, "scale": 1.0, "chroma": False, "bg": False, "shadow": True, "opts": {"message": "gg", "delay_ms": 400, "anti_spam": True}},
-        "waypoints": {"id": "waypoints", "category": "utility", "enabled": True, "x": 50, "y": 50, "scale": 1.0, "chroma": False, "bg": False, "shadow": True, "opts": {"show_death_point": True, "show_beam": True, "show_distance": True, "max_distance": 2000}},
-        "chat_tweaks": {"id": "chat_tweaks", "category": "utility", "enabled": True, "x": 50, "y": 50, "scale": 1.0, "chroma": False, "bg": False, "shadow": True, "opts": {"stack_duplicates": True, "show_timestamps": True, "unlimited_history": True, "transparent_bg": True}},
-        "screenshot_plus": {"id": "screenshot_plus", "category": "utility", "enabled": True, "x": 50, "y": 50, "scale": 1.0, "chroma": False, "bg": False, "shadow": True, "opts": {"auto_copy_clipboard": True, "clean_chat_link": True, "open_folder_btn": True}},
-    },
-}
-
-
-# Start with a small HUD; unimplemented legacy features and gameplay changes
-# must not be silently enabled on a fresh profile.
-for _legacy_id, _legacy_module in DEFAULT_SHIFT_GUI_CONFIG["modules"].items():
-    _legacy_module["enabled"] = _legacy_id in {"fps", "keystrokes"}
-
-# These modules are implemented by the desktop overlay. Keep legacy entries in
-# saved configurations for compatibility, but do not advertise them as working.
-for _mid, _category, _x, _y in (
-    ("cpu_hud", "hud", 2, 35), ("playtime", "hud", 2, 43),
-    ("no_bobbing", "visuals", 50, 50), ("no_autojump", "visuals", 50, 50),
-    ("no_distortion", "visuals", 50, 50), ("min_particles", "visuals", 50, 50),
-    ("no_clouds", "visuals", 50, 50), ("no_shadows", "visuals", 50, 50),
-    ("raw_mouse", "visuals", 50, 50),
-):
-    DEFAULT_SHIFT_GUI_CONFIG["modules"].setdefault(_mid, {
-        "id": _mid, "category": _category, "enabled": False, "x": _x, "y": _y,
-        "scale": 1.0, "chroma": False, "bg": True, "shadow": False, "opts": {},
-    })
-
-
-def _merge_shift_gui_payload(base: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
-    if not isinstance(payload, dict):
-        return base
-    for k in ("menu_key", "menu_key_code", "active_preset", "hud_scale", "bg_opacity", "accent_color", "text_shadow", "global_chroma", "snap_grid", "hud_border"):
-        if k in payload:
-            base[k] = payload[k]
-    if isinstance(payload.get("modules"), dict):
-        for mid, mdata in payload["modules"].items():
-            if mid in base["modules"] and isinstance(mdata, dict):
-                target = base["modules"][mid]
-                for mk, mv in mdata.items():
-                    if mk == "opts" and isinstance(mv, dict):
-                        target.setdefault("opts", {}).update(mv)
-                    else:
-                        target[mk] = mv
-    return base
-
-
-def get_shift_gui_config(game_dir: Path) -> dict[str, Any]:
-    """Load Shift GUI overlay & HUD layout configuration for an instance, creating defaults if missing."""
-    import copy
-    cfg_path = Path(game_dir) / "config" / "obsidian-shiftgui.json"
-    base = copy.deepcopy(DEFAULT_SHIFT_GUI_CONFIG)
-    if cfg_path.is_file():
-        try:
-            loaded = json.loads(cfg_path.read_text(encoding="utf-8", errors="ignore"))
-            _merge_shift_gui_payload(base, loaded)
-        except Exception:
-            pass
-    return base
-
-
-def save_shift_gui_config(game_dir: Path, payload: dict[str, Any]) -> dict[str, Any]:
-    """Persist Shift GUI configuration atomically into <game_dir>/config/obsidian-shiftgui.json."""
-    cfg = get_shift_gui_config(game_dir)
-    _merge_shift_gui_payload(cfg, payload)
-    cfg_path = Path(game_dir) / "config" / "obsidian-shiftgui.json"
-    cfg_path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = None
-    try:
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=cfg_path.parent, delete=False) as tmp:
-            temp_path = Path(tmp.name)
-            json.dump(cfg, tmp, indent=2)
-        os.replace(temp_path, cfg_path)
-    finally:
-        if temp_path is not None:
-            temp_path.unlink(missing_ok=True)
-    return cfg
-
-
 
 
 
@@ -582,7 +413,7 @@ def _detect_mrpack_loader(mrpack_path: Path) -> str:
 
 
 class LauncherEngine:
-    """Core Obsidian Client engine: versions, modpacks, mods manager, FPS boost suite, and process runner."""
+    """Core Astren Client engine: versions, modpacks, mods manager, FPS boost suite, and process runner."""
 
     def __init__(
         self,
@@ -629,10 +460,10 @@ class LauncherEngine:
         if not instances:
             default_inst = {
                 "id": "vanilla-latest",
-                "name": "Obsidian Default",
-                "source": "vanilla",
+                "name": "Astren Default",
+                "source": "fabric",
                 "mc_version": "",
-                "loader": "vanilla",
+                "loader": "fabric",
                 "launch_version": "",
                 "game_dir": str(MINECRAFT_DIR),
                 "icon_url": "",
@@ -649,7 +480,7 @@ class LauncherEngine:
             return inst
         return instances[0] if instances else {
             "id": "vanilla-latest",
-            "name": "Obsidian Default",
+            "name": "Astren Default",
             "source": "vanilla",
             "mc_version": self._config.get("last_version", "1.21.4"),
             "loader": self._config.get("last_loader", "fabric"),
@@ -657,7 +488,7 @@ class LauncherEngine:
         }
 
     def get_versions(self, force_refresh: bool = False) -> dict[str, Any]:
-        """Fetch all Mojang versions (1.8.9 to 26.4+) enriched with era, Java, and loader metadata."""
+        """Fetch supported Mojang versions (1.20.0 to 26.4+) enriched with era, Java, and loader metadata."""
         now = time.time()
         if not force_refresh and self._versions_cache is not None and (now - self._versions_cache_ts) < 120:
             return self._versions_cache
@@ -687,7 +518,8 @@ class LauncherEngine:
         versions = []
         for v in raw_versions:
             vid = v.get("id", "")
-            if not vid:
+            vtype = v.get("type", "release")
+            if not vid or vtype in {"old_alpha", "old_beta"} or not is_supported_mc_version(vid):
                 continue
             meta = classify_mc_version(vid)
             versions.append({
@@ -736,6 +568,15 @@ class LauncherEngine:
         return enriched
 
     def create_instance(self, name: str, mc_version: str, loader: str = "fabric") -> dict[str, Any]:
+        clean_loader = (loader or "fabric").strip().lower()
+        if clean_loader == HORIZON_LOADER_ID:
+            if not bool(self._config.get("experimental_mode", False)):
+                raise ValueError("Enable Experimental Mode in Settings before creating a Horizon (Rust) profile.")
+            mc_version = HORIZON_TARGET_MC_VERSION
+        else:
+            if not is_supported_mc_version(mc_version):
+                raise ValueError(f"Astren Client supports Minecraft 1.20+ only (received {mc_version}).")
+            clean_loader = validate_modded_loader(clean_loader)
         clean_name = validate_english_name(name, label="Profile name")
         slug = _slugify(clean_name)
         INSTANCES_DIR.mkdir(parents=True, exist_ok=True)
@@ -750,12 +591,13 @@ class LauncherEngine:
         inst = {
             "id": f"custom-{candidate}",
             "name": clean_name,
-            "source": loader or "vanilla",
+            "source": clean_loader,
             "mc_version": mc_version,
-            "loader": loader or "vanilla",
-            "launch_version": "",
+            "loader": clean_loader,
+            "launch_version": f"horizon-{HORIZON_TARGET_MC_VERSION}" if clean_loader == HORIZON_LOADER_ID else "",
             "game_dir": str(inst_dir),
             "icon_url": "",
+            "experimental": clean_loader == HORIZON_LOADER_ID,
             "created_at": int(time.time()),
         }
         self._save_instance(inst)
@@ -768,6 +610,8 @@ class LauncherEngine:
             raise ValueError("Profile not found")
         changed = False
         if mc_version and mc_version != inst.get("mc_version"):
+            if not is_supported_mc_version(mc_version):
+                raise ValueError(f"Astren Client supports Minecraft 1.20+ only (received {mc_version}).")
             inst["mc_version"] = mc_version
             changed = True
         if loader and loader != inst.get("loader"):
@@ -1204,7 +1048,7 @@ class LauncherEngine:
         mods_dir = Path(inst.get("game_dir") or MINECRAFT_DIR) / "mods"
         safe_name = Path(filename).name
         if _is_internal_obsidian_mod(safe_name):
-            raise ValueError("ObsidianClient internal core mod is required and cannot be disabled.")
+            raise ValueError("AstrenClient internal core mod is required and cannot be disabled.")
         target = mods_dir / safe_name
         if not target.is_file():
             raise ValueError(f"Mod file not found: {safe_name}")
@@ -1225,7 +1069,7 @@ class LauncherEngine:
         mods_dir = Path(inst.get("game_dir") or MINECRAFT_DIR) / "mods"
         safe_name = Path(filename).name
         if _is_internal_obsidian_mod(safe_name):
-            raise ValueError("ObsidianClient internal core mod is required and cannot be removed.")
+            raise ValueError("AstrenClient internal core mod is required and cannot be removed.")
         target = mods_dir / safe_name
         if target.is_file():
             target.unlink(missing_ok=True)
@@ -1237,7 +1081,7 @@ class LauncherEngine:
         return self.list_instance_mods()
 
 
-    # Known mod conflict rules against Obsidian Client's 28-mod FPS suite & render engines
+    # Known mod conflict rules against Astren Client's 28-mod FPS suite & render engines
     MOD_CONFLICT_RULES: tuple[dict[str, Any], ...] = (
         {
             "candidate_tokens": ("optifine", "optifabric"),
@@ -1426,7 +1270,7 @@ class LauncherEngine:
     PLAYSTYLE_PACKS: dict[str, dict[str, Any]] = {
         "pvp_pro": {
             "title": "PvP / BedWars Pro Pack",
-            "jvm_preset": "obsidian_ultra",
+            "jvm_preset": "astren_ultra",
             "lite_ui": False,
             "options": {
                 "bobView": "false",
@@ -1454,7 +1298,7 @@ class LauncherEngine:
         },
         "smp_shaders": {
             "title": "SMP + Shaders Pro Pack",
-            "jvm_preset": "obsidian_ultra",
+            "jvm_preset": "astren_ultra",
             "lite_ui": False,
             "options": {
                 "enableVsync": "false",
@@ -1662,7 +1506,7 @@ class LauncherEngine:
         mr_key = self._config.get("api_keys.modrinth_api_key", "")
         workers = max(2, min(16, int(self._config.get("optimization.parallel_downloads", 12))))
 
-        self._log(f"Resolving Obsidian FPS Boost Suite for MC {target_mc} ({target_loader})...")
+        self._log(f"Resolving Astren FPS Boost Suite for MC {target_mc} ({target_loader})...")
         installed: list[str] = []
         skipped: list[str] = []
 
@@ -1729,7 +1573,7 @@ class LauncherEngine:
         failed: list[str] = []
         if resolved:
             dl_task_id = self.downloads.create_task(
-                f"Obsidian FPS Suite ({len(resolved)} mods)",
+                f"Astren FPS Suite ({len(resolved)} mods)",
                 category="mods",
                 stage=f"Downloading {len(resolved)} FPS mods...",
                 workers=workers,
@@ -1794,7 +1638,7 @@ class LauncherEngine:
 
     # --- Quick-Join Favorite Servers ---
     def get_partner_servers(self) -> list[dict[str, Any]]:
-        """Return official partner servers collaborated with Obsidian Client."""
+        """Return official partner servers collaborated with Astren Client."""
         return [dict(item) for item in PARTNER_SERVERS]
 
     def get_featured_servers(self) -> list[dict[str, Any]]:
@@ -1836,33 +1680,9 @@ class LauncherEngine:
             self._config.set("quick_join_server", "")
         return remaining
 
-    def _mll_callbacks(self, task_id: str = "") -> dict[str, Any]:
-        state = {"max": 100, "status": "Preparing..."}
-
-        def set_status(text: str) -> None:
-            if task_id:
-                self.downloads.check_cancelled(task_id)
-                self.downloads.update_task(task_id, stage=text)
-            state["status"] = text
-            self._log(text)
-            self._progress(text, 0, state["max"], task_id=task_id)
-
-        def set_progress(val: int) -> None:
-            if task_id:
-                self.downloads.check_cancelled(task_id)
-                pct = int((val / max(1, state["max"])) * 100)
-                self.downloads.update_task(task_id, progress=max(0, min(100, pct)), stage=state["status"])
-            self._progress(state["status"], val, state["max"], task_id=task_id)
-
-        def set_max(val: int) -> None:
-            state["max"] = max(1, val)
-
-        return {"setStatus": set_status, "setProgress": set_progress, "setMax": set_max}
-
     def prefetch_minecraft_version_parallel(self, mc_version: str, task_id: str, workers: int | None = None) -> dict[str, Any]:
         """Pre-download Minecraft client.jar, libraries, and asset objects using 8+ parallel connections (Rust or Python Turbo)."""
         import platform as _plat
-        import requests as _req
 
         self.downloads.check_cancelled(task_id)
         w = int(workers or self.downloads.default_workers)
@@ -1997,12 +1817,12 @@ class LauncherEngine:
         return candidates[0]
 
     def is_version_installed_locally(self, mc_version: str, loader: str = "fabric") -> str | None:
-        """Return installed version ID if Minecraft + optional loader are already present locally."""
-        loader_clean = (loader or "vanilla").strip().lower()
+        """Return installed modded version ID if Minecraft 1.20+ + mod loader are present locally."""
+        loader_clean = (loader or "").strip().lower()
+        if loader_clean in ("", "vanilla"):
+            return None
         base_dir = MINECRAFT_DIR / "versions" / mc_version
         base_ok = (base_dir / f"{mc_version}.json").is_file() and (base_dir / f"{mc_version}.jar").is_file()
-        if loader_clean == "vanilla":
-            return mc_version if base_ok else None
         installed_id = self._find_installed_loader_version_id(mc_version, loader_clean)
         if not installed_id:
             return None
@@ -2020,27 +1840,33 @@ class LauncherEngine:
             progress_fn=lambda stg, cur, tot, tid="": self._progress(stg, cur, tot, task_id=tid),
         )
 
+    def _make_astren_launch(self, task_id: str = "") -> AstrenLaunch:
+        return AstrenLaunch(
+            minecraft_dir=MINECRAFT_DIR,
+            log_fn=lambda msg, level="info": self._log(msg, level),
+            progress_fn=lambda stg, cur, tot: self._progress(stg, cur, tot, task_id=task_id),
+        )
+
+    def get_astren_launch_info(self) -> dict[str, Any]:
+        """Return AstrenLaunch engine status and supported modded loaders."""
+        return self._make_astren_launch().get_engine_info()
+
     def install_vanilla_or_loader(self, mc_version: str, loader: str = "fabric", force: bool = False) -> str:
-        """Install Minecraft version and optional mod loader using our native multi-mirror 12x parallel GameInstaller."""
-        loader_clean = (loader or "vanilla").strip().lower()
+        """Install Minecraft 1.20+ with a required mod loader via AstrenLaunch (modded-only, zero Vanilla)."""
+        if not is_supported_mc_version(mc_version):
+            raise ValueError(f"AstrenLaunch supports Minecraft 1.20+ only (received {mc_version}).")
+        loader_clean = validate_modded_loader(loader)
         if not force:
             existing_id = self.is_version_installed_locally(mc_version, loader_clean)
             if existing_id:
                 self._log(f"Minecraft {mc_version} ({loader_clean}) ready locally ({existing_id}) — skipping re-download.")
                 return existing_id
 
-        task_title = f"Minecraft {mc_version}" + (f" ({loader_clean.title()})" if loader_clean != "vanilla" else "")
+        task_title = f"Minecraft {mc_version} ({loader_clean.title()})"
         task_id = self.downloads.create_task(task_title, category="game", stage=f"Preparing {task_title}...")
         installer = self._make_game_installer()
 
         try:
-            if loader_clean == "vanilla":
-                installed_id = installer.install_vanilla(mc_version, task_id=task_id)
-                self._versions_cache = None
-                self.downloads.complete_task(task_id, stage=f"Minecraft {mc_version} Ready")
-                self._progress(f"Minecraft {mc_version} Ready", 100, 100, task_id=task_id)
-                return installed_id
-
             v_meta = classify_mc_version(mc_version)
             if loader_clean not in v_meta["supported_loaders"]:
                 supported_str = ", ".join(l.title() for l in v_meta["supported_loaders"])
@@ -2048,40 +1874,26 @@ class LauncherEngine:
                     f"{loader_clean.title()} is not supported on Minecraft {mc_version}. Supported loaders: {supported_str}."
                 )
 
-            if loader_clean == "fabric":
-                installed_id = installer.install_fabric(mc_version, task_id=task_id)
-                self._versions_cache = None
-                self.downloads.complete_task(task_id, stage=f"{task_title} Ready")
-                self._progress(f"{task_title} Ready", 100, 100, task_id=task_id)
-                return installed_id
+            java_exe = ""
+            if loader_clean in ("neoforge", "forge"):
+                java_exe, _ = self._java.resolve_java_for_launch(mc_version)
+                self.downloads.check_cancelled(task_id)
+                self.downloads.update_task(
+                    task_id,
+                    force=True,
+                    stage=f"Installing {loader_clean.title()} for {mc_version}...",
+                )
 
-            if loader_clean == "quilt":
-                installed_id = installer.install_quilt(mc_version, task_id=task_id)
-                self._versions_cache = None
-                self.downloads.complete_task(task_id, stage=f"{task_title} Ready")
-                self._progress(f"{task_title} Ready", 100, 100, task_id=task_id)
-                return installed_id
-
-            # Forge & NeoForge: parallel multi-mirror Vanilla base + mirror-protected installer + library verification
-            installer.install_vanilla(mc_version, task_id=task_id)
-            self.downloads.check_cancelled(task_id)
-            mll = _mll()
-            callbacks = self._mll_callbacks(task_id=task_id)
-            mod_loader = mll.mod_loader.get_mod_loader(loader_clean)
-            java_exe, _ = self._java.resolve_java_for_launch(mc_version)
-            self.downloads.check_cancelled(task_id)
-            self.downloads.update_task(
-                task_id,
-                force=True,
-                stage=f"Installing {loader_clean.title()} for {mc_version}...",
+            astren_launch = self._make_astren_launch(task_id=task_id)
+            installed_id = astren_launch.install_modded(
+                mc_version,
+                loader=loader_clean,
+                task_id=task_id,
+                java_exe=java_exe,
+                fallback_installer=installer,
+                cancel_event=self.downloads.get_cancel_event(task_id),
             )
-            self._log(f"Installing {loader_clean.title()} for Minecraft {mc_version}...")
-            mod_loader.install(mc_version, MINECRAFT_DIR, callback=callbacks, java=java_exe)
             self._versions_cache = None
-            installed_id = self._find_installed_loader_version_id(mc_version, loader_clean)
-            if not installed_id:
-                raise RuntimeError(f"{loader_clean.title()} installer did not produce a profile for Minecraft {mc_version}.")
-            installer.verify_version_json_libraries(installed_id, task_id=task_id)
             self.downloads.complete_task(task_id, stage=f"{task_title} Ready")
             self._progress(f"{task_title} Ready", 100, 100, task_id=task_id)
             return installed_id
@@ -2093,6 +1905,35 @@ class LauncherEngine:
         except Exception as exc:
             self.downloads.fail_task(task_id, str(exc))
             raise
+    def get_horizon_status(self) -> dict[str, Any]:
+        runtimes_dir = MINECRAFT_DIR.parent / "runtimes"
+        info = detect_horizon_install(runtimes_dir)
+        info["experimental_mode"] = bool(self._config.get("experimental_mode", False))
+        info["target_mc_version"] = HORIZON_TARGET_MC_VERSION
+        return info
+
+    def install_horizon_mod_for_active_instance(
+        self,
+        project_id: str,
+        title: str,
+        download_url: str,
+        filename: str,
+        *,
+        expected_sha256: str = "",
+        project_type: str = "mod",
+    ) -> dict[str, Any]:
+        inst = self.get_active_instance()
+        game_dir = Path(inst.get("game_dir") or MINECRAFT_DIR)
+        return _install_horizon_mod(
+            game_dir=game_dir,
+            project_id=project_id,
+            title=title,
+            download_url=download_url,
+            filename=filename,
+            expected_sha256=expected_sha256,
+            project_type=project_type,
+        )
+
     def install_mod_file(
         self,
         project_id: str,
@@ -2163,17 +2004,100 @@ class LauncherEngine:
             self._log(f"Downloading Modrinth pack: {title}...")
             self._download_file(download_url, mrpack_path, f"Downloading {title}")
 
-            info = _mll().mrpack.get_mrpack_information(mrpack_path)
-            true_loader = _detect_mrpack_loader(mrpack_path)
-            self._log(f"Installing .mrpack ({info.get('name', title)} - MC {info.get('minecraftVersion', '?')} / {true_loader})...")
-            _mll().mrpack.install_mrpack(
-                mrpack_path,
-                MINECRAFT_DIR,
-                modpack_directory=inst_dir,
-                callback=self._mll_callbacks(),
-            )
-            launch_version = _mll().mrpack.get_mrpack_launch_version(mrpack_path)
-            mc_version = info.get("minecraftVersion", "")
+            with zipfile.ZipFile(mrpack_path, "r") as zf:
+                mr_index = json.loads(zf.read("modrinth.index.json").decode("utf-8"))
+                deps = mr_index.get("dependencies") or {}
+                mc_version = str(deps.get("minecraft") or "").strip()
+                if not is_supported_mc_version(mc_version):
+                    raise ValueError(f"Modpack targets Minecraft {mc_version}; Astren Client supports 1.20+ only.")
+
+                loader_pin: str | None = None
+                if "fabric-loader" in deps:
+                    true_loader, loader_pin = "fabric", str(deps["fabric-loader"])
+                elif "quilt-loader" in deps:
+                    true_loader, loader_pin = "quilt", str(deps["quilt-loader"])
+                elif "neoforge" in deps:
+                    true_loader, loader_pin = "neoforge", str(deps["neoforge"])
+                elif "forge" in deps:
+                    true_loader, loader_pin = "forge", str(deps["forge"])
+                else:
+                    raise ValueError("Modrinth pack does not declare a supported mod loader (Vanilla packs are unsupported).")
+
+                info = {"name": mr_index.get("name") or title, "minecraftVersion": mc_version}
+                self._log(f"Installing .mrpack ({info['name']} - MC {mc_version} / {true_loader})...")
+
+                # Safely extract overrides/ and client-overrides/
+                inst_root_res = inst_dir.resolve()
+                for member in zf.infolist():
+                    if member.is_dir():
+                        continue
+                    rel_out = None
+                    if member.filename.startswith("overrides/"):
+                        rel_out = member.filename[len("overrides/"):]
+                    elif member.filename.startswith("client-overrides/"):
+                        rel_out = member.filename[len("client-overrides/"):]
+                    if not rel_out or ".." in Path(rel_out).parts:
+                        continue
+                    target_path = (inst_dir / Path(rel_out)).resolve()
+                    if not str(target_path).startswith(str(inst_root_res)):
+                        continue
+                    target_path.parent.mkdir(parents=True, exist_ok=True)
+                    target_path.write_bytes(zf.read(member.filename))
+
+            # Download all client-compatible modpack files in parallel
+            dl_items: list[dict[str, Any]] = []
+            inst_root_res = inst_dir.resolve()
+            for f_entry in mr_index.get("files") or []:
+                env_cfg = f_entry.get("env") or {}
+                if str(env_cfg.get("client") or "").lower() == "unsupported":
+                    continue
+                rel_p = str(f_entry.get("path") or "").lstrip("/\\")
+                urls = [str(u) for u in (f_entry.get("downloads") or []) if isinstance(u, str) and u]
+                if not rel_p or not urls or ".." in Path(rel_p).parts:
+                    continue
+                dest_p = (inst_dir / Path(rel_p)).resolve()
+                if not str(dest_p).startswith(str(inst_root_res)):
+                    continue
+                hashes = f_entry.get("hashes") or {}
+                dl_items.append({
+                    "url": urls[0],
+                    "urls": urls,
+                    "dest": str(dest_p),
+                    "sha1": str(hashes.get("sha1") or ""),
+                    "sha512": str(hashes.get("sha512") or ""),
+                    "size": int(f_entry.get("fileSize") or 0),
+                })
+
+            if dl_items:
+                mr_task = self.downloads.create_task(f"Modpack {info['name']}", category="content", stage="Downloading modpack files...")
+                try:
+                    dl_res = self.downloads.download_batch_parallel(
+                        mr_task,
+                        dl_items,
+                        workers=12,
+                        stage_prefix=f"Installing {info['name']}",
+                        on_progress=lambda stg, cur, tot: self._progress(stg, cur, tot, task_id=mr_task),
+                    )
+                    if int(dl_res.get("failed") or 0) > 0:
+                        raise RuntimeError(f"Failed downloading {dl_res['failed']} modpack files.")
+                    # Verify SHA-512 hashes declared in modrinth.index.json
+                    for item in dl_items:
+                        exp512 = str(item.get("sha512") or "").strip().lower()
+                        if len(exp512) == 128:
+                            fp = Path(item["dest"])
+                            h512 = hashlib.sha512()
+                            with fp.open("rb") as fh:
+                                for chunk in iter(lambda: fh.read(131072), b""):
+                                    h512.update(chunk)
+                            if h512.hexdigest().lower() != exp512:
+                                fp.unlink(missing_ok=True)
+                                raise RuntimeError(f"SHA-512 mismatch for modpack file {fp.name}")
+                    self.downloads.complete_task(mr_task, stage="Modpack files ready")
+                except Exception as exc:
+                    self.downloads.fail_task(mr_task, str(exc))
+                    raise
+
+            launch_version = self._install_curseforge_loader(mc_version, true_loader, loader_pin)
 
             raw_name = (info.get("name") or title or slug).strip()
             clean_name = re.sub(r"[^A-Za-z0-9 _.-]+", "", raw_name).strip()
@@ -2327,34 +2251,38 @@ class LauncherEngine:
     def _install_curseforge_loader(
         self, mc_version: str, loader_name: str, loader_version: str | None
     ) -> str:
-        lname = (loader_name or "vanilla").strip().lower()
-        if lname == "vanilla":
+        lname = validate_modded_loader(loader_name)
+        if not loader_version:
             return self.install_vanilla_or_loader(mc_version, lname)
-        if lname in ("fabric", "quilt"):
-            if not loader_version:
-                return self.install_vanilla_or_loader(mc_version, lname)
-            task = self.downloads.create_task(f"{lname.title()} {loader_version}", category="game", stage="Installing modpack loader...")
-            try:
-                installer = self._make_game_installer()
-                install = installer.install_fabric if lname == "fabric" else installer.install_quilt
-                installed_id = install(mc_version, task_id=task, loader_version=loader_version)
-                self.downloads.complete_task(task, stage=f"{lname.title()} {loader_version} ready")
-                return installed_id
-            except Exception as exc:
-                self.downloads.fail_task(task, str(exc))
-                raise
-        if lname in ("forge", "neoforge"):
-            self.install_vanilla_or_loader(mc_version, "vanilla")
-            java_exe, _ = self._java.resolve_java_for_launch(mc_version)
-            mod_loader = _mll().mod_loader.get_mod_loader(lname)
-            self._log(f"Installing {lname} ({loader_version or 'latest'}) for MC {mc_version}...")
-            mod_loader.install(mc_version, MINECRAFT_DIR, loader_version=loader_version,
-                               callback=self._mll_callbacks(), java=java_exe)
-            installed_id = self._find_installed_loader_version_id(mc_version, lname, loader_version)
-            if not installed_id:
-                raise RuntimeError(f"{lname.title()} installer did not produce the requested profile ({loader_version or 'latest'}).")
+        task = self.downloads.create_task(
+            f"{lname.title()} {loader_version}",
+            category="game",
+            stage=f"Installing {lname.title()} {loader_version}...",
+        )
+        try:
+            java_exe = ""
+            if lname in ("neoforge", "forge"):
+                java_exe, _ = self._java.resolve_java_for_launch(mc_version)
+            installer = self._make_game_installer()
+            astren_launch = self._make_astren_launch(task_id=task)
+            installed_id = astren_launch.install_modded(
+                mc_version,
+                loader=lname,
+                loader_version=loader_version,
+                task_id=task,
+                java_exe=java_exe,
+                fallback_installer=installer,
+                cancel_event=self.downloads.get_cancel_event(task),
+            )
+            self._versions_cache = None
+            self.downloads.complete_task(task, stage=f"{lname.title()} {loader_version} ready")
             return installed_id
-        raise ValueError(f"Unsupported modpack loader: {lname}")
+        except DownloadCancelledError:
+            self.downloads.cancel_task(task)
+            raise
+        except Exception as exc:
+            self.downloads.fail_task(task, str(exc))
+            raise
 
     def _save_instance(self, instance: dict[str, Any]) -> None:
         instances = [i for i in self.list_instances() if i.get("id") != instance["id"]]
@@ -2386,13 +2314,48 @@ class LauncherEngine:
     def build_launch_command(
         self,
         mc_version: str = "",
-        loader: str = "vanilla",
+        loader: str = "fabric",
         server_address: str = "",
     ) -> dict[str, Any]:
-        """Resolve version, Java, credentials, Quick-Join server, and optimized JVM args."""
+        """Resolve version, Java, credentials, Quick-Join server, and optimized JVM args (1.20+ modded-only)."""
         self._progress("Checking Minecraft files & loader...", 20, 100)
         creds = self._auth.get_launch_credentials()
         inst = self.get_active_instance()
+
+        active_loader = (inst.get("loader") or loader or "fabric").strip().lower()
+        if active_loader == HORIZON_LOADER_ID:
+            game_dir = Path(inst.get("game_dir") or (INSTANCES_DIR / "horizon-default"))
+            runtimes_dir = MINECRAFT_DIR.parent / "runtimes"
+            hz = ensure_horizon_installed(
+                runtimes_dir,
+                progress_cb=lambda msg: self._progress(msg, 55, 100),
+            )
+            prepared_dir = ensure_horizon_resources_prepared(
+                hz.get("prepare_path") or "",
+                MINECRAFT_DIR,
+                runtimes_dir / "horizon" / "prepared-resources" / HORIZON_TARGET_MC_VERSION,
+                binary_path=hz["binary_path"],
+            )
+            if prepared_dir is None:
+                hz_ver = str(hz.get("version") or "").strip() or "latest"
+                raise RuntimeError(
+                    f"Horizon {hz_ver} is installed, but its prepared game resources (horizon-resources.json) are missing. "
+                    "Without them, Horizon exits with 'resource loader stopped before finishing'. "
+                    "Open the official Horizon Launcher once (https://playhorizon.dev) to prepare Minecraft 26.3/26.4.1 resources, "
+                    "or install Minecraft 26.3 so horizon-prepare can build them automatically."
+                )
+            plan = build_horizon_launch_plan(
+                binary_path=hz["binary_path"],
+                game_dir=game_dir,
+                account=creds,
+                config=self._config,
+                prepared_resources_dir=prepared_dir,
+                server_address=server_address,
+            )
+            plan["java_exe"] = hz["binary_path"]
+            plan["java_major"] = 0
+            plan["preset"] = "horizon-rust"
+            return plan
 
         if inst.get("source") in ("modrinth", "curseforge"):
             target_mc = inst.get("mc_version") or mc_version
@@ -2401,7 +2364,7 @@ class LauncherEngine:
             game_dir = Path(inst.get("game_dir") or MINECRAFT_DIR)
         elif inst.get("id") != "vanilla-latest":
             target_mc = inst.get("mc_version") or mc_version or self._config.get("last_version") or "1.21.4"
-            target_loader = inst.get("loader") or loader or "vanilla"
+            target_loader = validate_modded_loader(inst.get("loader") or loader or "fabric")
             game_dir = Path(inst.get("game_dir") or MINECRAFT_DIR)
             saved_lv = inst.get("launch_version")
             if saved_lv and (MINECRAFT_DIR / "versions" / saved_lv / f"{saved_lv}.json").is_file():
@@ -2416,7 +2379,7 @@ class LauncherEngine:
             self._save_instance(inst)
         else:
             target_mc = mc_version or self._config.get("last_version") or "1.21.4"
-            target_loader = loader or self._config.get("last_loader", "fabric")
+            target_loader = validate_modded_loader(loader or self._config.get("last_loader", "fabric"))
             self._config.set("last_version", target_mc)
             self._config.set("last_loader", target_loader)
             game_dir = MINECRAFT_DIR
@@ -2426,7 +2389,7 @@ class LauncherEngine:
         java_exe, java_major = self._java.resolve_java_for_launch(target_mc)
         ram_mb = int(self._config.get("java.ram_mb", 4096))
         min_ram_mb = min(ram_mb, int(self._config.get("java.min_ram_mb", 1024)))
-        preset = self._config.get("optimization.jvm_preset", "obsidian_ultra")
+        preset = self._config.get("optimization.jvm_preset", "astren_ultra")
         custom_jvm = self._config.get("java.jvm_args", "")
         # Probe actual Java binary version & empirically filter any JVM flag unsupported by this JDK
         _java_probe = probe_java_runtime(java_exe)
@@ -2434,25 +2397,35 @@ class LauncherEngine:
         self._progress("Tuning JVM & GC preset...", 55, 100)
         if preset != "custom" and bool(self._config.get("optimization.fast_gc_check_on_launch", True)):
             try:
-                from .ultra_perf import quick_pick_best_jvm_preset
-                _fast_gc = quick_pick_best_jvm_preset(
-                    java_exe=java_exe,
-                    max_ram_mb=ram_mb,
-                    mc_version=target_mc,
-                    fallback_preset="obsidian_cloor",
+                from .ultra_perf import is_ultra_perf_fresh, quick_pick_best_jvm_preset
+                _up_fresh, _up_age_days = is_ultra_perf_fresh(
+                    bool(self._config.get("optimization.ultra_perf_enabled", False)),
+                    self._config.get("optimization.ultra_perf_report", {}),
                 )
-                preset = str(_fast_gc.get("selected_preset") or "obsidian_cloor")
-                if _fast_gc.get("winner"):
-                    _w = _fast_gc["winner"]
+                if _up_fresh:
                     self._log(
-                        f"Fast GC check ({_fast_gc.get('duration_s', 0)}s) picked '{preset}' "
-                        f"({int(_w.get('ops_per_sec', 0))} ops/s, max {_w.get('max_pause_ms', 0)}ms)",
+                        f"ULTRA-PERF calibration is fresh ({_up_age_days:.1f}d <= 3d) — skipping Fast GC check and keeping preset '{preset}'",
                         "info",
                     )
                 else:
-                    self._log(f"Fast GC check fell back to '{preset}'", "info")
+                    _fast_gc = quick_pick_best_jvm_preset(
+                        java_exe=java_exe,
+                        max_ram_mb=ram_mb,
+                        mc_version=target_mc,
+                        fallback_preset="astren_cloor",
+                    )
+                    preset = str(_fast_gc.get("selected_preset") or "astren_cloor")
+                    if _fast_gc.get("winner"):
+                        _w = _fast_gc["winner"]
+                        self._log(
+                            f"Fast GC check ({_fast_gc.get('duration_s', 0)}s) picked '{preset}' "
+                            f"({int(_w.get('ops_per_sec', 0))} ops/s, max {_w.get('max_pause_ms', 0)}ms)",
+                            "info",
+                        )
+                    else:
+                        self._log(f"Fast GC check fell back to '{preset}'", "info")
             except Exception:
-                preset = "obsidian_cloor"
+                preset = "astren_cloor"
         jvm_args = build_optimized_jvm_args(preset, effective_java_major, min_ram_mb, ram_mb, custom_jvm, mc_version=target_mc)
         if _java_probe.get("available"):
             _val = validate_and_filter_jvm_flags(java_exe, jvm_args)
@@ -2461,9 +2434,60 @@ class LauncherEngine:
                 if _val.get("rejected_flags"):
                     rej_names = ", ".join(r["flag"] for r in _val["rejected_flags"][:6])
                     self._log(f"Filtered unsupported JVM flag(s) for Java {effective_java_major}: {rej_names}", "warn")
-        # RELEASE POLICY: keep Shift GUI dormant; ignore all legacy activation settings.
+        # v1.0 AstrenShifter: clean-room multi-loader mod sync (never uses -javaagent or legacy internal JAR).
         native_gui = False
         internal_mod_state = {"active": False, "supported": False}
+        shifter_state: dict[str, Any] = {"active": False, "enabled": False, "supported": False, "reason": "skipped"}
+        try:
+            from launcher.shifter_manager import sync_shifter_for_launch
+            shifter_enabled_cfg = self._config.get("shifter.enabled", None)
+            shifter_state = sync_shifter_for_launch(
+                game_dir,
+                target_mc,
+                loader,
+                enabled_override=shifter_enabled_cfg if isinstance(shifter_enabled_cfg, bool) else None,
+                minecraft_dir=MINECRAFT_DIR,
+                java_path=java_exe,
+                cache_dir=CACHE_DIR / "shifter",
+                log_cb=self._log,
+            )
+            if shifter_state.get("active"):
+                self._log(shifter_state.get("message") or "AstrenShifter synced.", "info")
+            elif shifter_state.get("enabled") and shifter_state.get("message"):
+                self._log(f"AstrenShifter inactive: {shifter_state.get('message')}", "warn")
+        except Exception as exc:
+            self._log(f"AstrenShifter sync skipped: {exc}", "warn")
+
+        # v1.0 AstrenMize: dedicated in-game Optimization Engine & Ember Slate UI overhaul
+        mize_state: dict[str, Any] = {"active": False, "enabled": True, "supported": False, "reason": "skipped"}
+        try:
+            from launcher.mize_manager import sync_mize_for_launch
+            mize_enabled_cfg = self._config.get("mize.enabled", None)
+            mize_state = sync_mize_for_launch(
+                game_dir,
+                target_mc,
+                loader,
+                enabled_override=mize_enabled_cfg if isinstance(mize_enabled_cfg, bool) else None,
+                minecraft_dir=MINECRAFT_DIR,
+                java_path=java_exe,
+                cache_dir=CACHE_DIR / "mize",
+                log_cb=self._log,
+            )
+            if mize_state.get("active"):
+                self._log(mize_state.get("message") or "AstrenMize synced.", "info")
+            elif mize_state.get("enabled") and mize_state.get("message"):
+                self._log(mize_state.get("message"), "info")
+        except Exception as exc:
+            self._log(f"AstrenMize sync skipped: {exc}", "warn")
+
+        # Dynamic FPS >=3.11.11 dropped PowerState.HIDDEN: rewrite a stale
+        # config/dynamic_fps.json unconditionally (even with auto-tune off), or
+        # Minecraft exits at startup with code 4294967295 before any mod runs.
+        try:
+            if migrate_dynamic_fps_power_states(Path(game_dir) / "config"):
+                self._log("Migrated config/dynamic_fps.json: states.hidden -> states.invisible.", "info")
+        except Exception as exc:
+            self._log(f"Dynamic FPS config migration skipped: {exc}", "warn")
 
         self._progress("Applying performance & display settings...", 74, 100)
         auto_tune = bool(self._config.get("optimization.auto_tune_options", False))
@@ -2528,16 +2552,28 @@ class LauncherEngine:
 
         game_cfg = self._config.get("game", {})
         use_borderless = bool(game_cfg.get("borderless_fullscreen", False))
+        disable_vsync = bool(self._config.get("optimization.disable_vsync", True))
         mods_dir = Path(game_dir) / "mods"
         has_borderless_mod = _has_borderless_mod(mods_dir)
         if has_borderless_mod:
             try:
-                from .fps_optimizer import ensure_borderless_fullscreen_config
-                ensure_borderless_fullscreen_config(game_dir)
+                if is_linux() and not use_borderless:
+                    from .fps_optimizer import ensure_exclusive_fullscreen_cwb_config
+                    ensure_exclusive_fullscreen_cwb_config(game_dir)
+                else:
+                    from .fps_optimizer import ensure_borderless_fullscreen_config
+                    ensure_borderless_fullscreen_config(game_dir)
             except Exception:
                 pass
-        # On Linux, Wayland/X11 Direct Scanout caps Exclusive Fullscreen at 60Hz; prefer CWB windowed-fullscreen whenever CWB is installed
-        effective_borderless = bool(game_cfg.get("fullscreen")) and has_borderless_mod and (use_borderless or is_linux())
+        # Always heal VSync / Adaptive Sync locks (Sodium Extra / VulkanMod) when disable_vsync is enabled
+        if disable_vsync:
+            try:
+                from .fps_optimizer import _heal_broken_mod_configs
+                _heal_broken_mod_configs(Path(game_dir) / "config")
+            except Exception:
+                pass
+        # Never force composited borderless on Linux unless explicitly requested (Wayland/X11 compositors lock borderless to 60Hz)
+        effective_borderless = bool(game_cfg.get("fullscreen")) and has_borderless_mod and use_borderless
         exclusive_fullscreen = bool(game_cfg.get("fullscreen")) and not effective_borderless
         options = {
             "username": creds["username"],
@@ -2547,7 +2583,7 @@ class LauncherEngine:
             "executablePath": java_exe,
             "jvmArguments": jvm_args,
             "launcherName": "vanilla",
-            "launcherVersion": "2.4.0",
+            "launcherVersion": "1.0.0",
             "gameDirectory": str(game_dir),
         }
         # Avoid passing --width/--height alongside --fullscreen (which forces 60Hz fallback modes in GLFW)
@@ -2557,20 +2593,46 @@ class LauncherEngine:
             options["resolutionHeight"] = str(game_cfg.get("height", 720))
 
         self._progress("Building launch command...", 88, 100)
+        launch_payload = {
+            "minecraft_dir": str(MINECRAFT_DIR),
+            "version_id": launch_version,
+            "game_dir": str(game_dir),
+            "java_exe": str(java_exe),
+            "username": str(creds["username"]),
+            "uuid": str(creds["uuid"]),
+            "token": str(creds["token"]),
+            "user_type": str(creds.get("userType") or "legacy"),
+            "jvm_args": list(jvm_args),
+            "width": str(game_cfg.get("width", 1280)),
+            "height": str(game_cfg.get("height", 720)),
+            "custom_resolution": not exclusive_fullscreen,
+            "launcher_name": "vanilla",
+            "launcher_version": "1.0.0",
+        }
+        cmd = None
+        astren_launch = self._make_astren_launch()
         try:
-            cmd = _mll().command.get_minecraft_command(launch_version, MINECRAFT_DIR, options)
+            plan_res = astren_launch.build_launch_command(launch_payload, options=options)
+            if plan_res and plan_res.get("cmd") and not plan_res.get("missing_libs"):
+                cmd = list(plan_res["cmd"])
         except Exception as exc:
             self._log(f"Launch metadata incomplete ({exc}); repairing {target_mc} ({target_loader})...", "warn")
             launch_version = self.install_vanilla_or_loader(target_mc, target_loader, force=True)
-            cmd = _mll().command.get_minecraft_command(launch_version, MINECRAFT_DIR, options)
+            launch_payload["version_id"] = launch_version
+            plan_res = astren_launch.build_launch_command(launch_payload, options=options)
+            if plan_res and plan_res.get("cmd"):
+                cmd = list(plan_res["cmd"])
+        if not cmd:
+            raise RuntimeError(f"AstrenLaunch could not build launch command for {launch_version}.")
         if game_cfg.get("fullscreen"):
-            if auto_tune:
+            if auto_tune or disable_vsync:
                 fix_fullscreen_fps_cap(game_dir, borderless=effective_borderless, force_uncap=False)
             if effective_borderless:
-                cmd.append("--windowed" if is_linux() else "--borderless")
+                if not is_linux():
+                    cmd.append("--borderless")
             else:
                 cmd.append("--fullscreen")
-        elif auto_tune:
+        elif auto_tune or disable_vsync:
             fix_fullscreen_fps_cap(game_dir, borderless=False)
 
         join_addr = (server_address or self._config.get("quick_join_server", "") or "").strip()
@@ -2596,6 +2658,8 @@ class LauncherEngine:
             "server": join_addr,
             "internal_mod_active": bool(internal_mod_state.get("active")),
             "native_gui": native_gui,
+            "shifter": shifter_state,
+            "mize": mize_state,
         }
 
     def launch_game(
@@ -2642,34 +2706,76 @@ class LauncherEngine:
             disable_vsync=bool(self._config.get("optimization.disable_vsync", True)),
         )
 
+        if isinstance(plan.get("env_overrides"), dict):
+            launch_env.update(plan["env_overrides"])
         srv_note = f", Server: {plan['server']}" if plan["server"] else ""
-        linux_note = f", Linux Boost: {'+'.join(linux_boosts)}" if linux_boosts else ""
+        hz_boosts = plan.get("boosts") or []
+        all_boosts = [*linux_boosts, *[b for b in hz_boosts if b not in linux_boosts]]
+        linux_note = f", Boost: {'+'.join(all_boosts)}" if all_boosts else ""
         self._log(
             f"Launching {plan['launch_version']} as {plan['username']} "
             f"({plan['ram_mb']} MB, Java {plan['java_major']}, Preset: {plan['preset']}{srv_note}{linux_note})"
         )
-        self._progress("Launching Obsidian Client...", 100, 100)
+        if "XWayland-LegacyNVIDIA" in linux_boosts:
+            self._log(
+                "Note: Legacy NVIDIA (470) on Wayland may be locked to 60Hz by the Wayland compositor (no wp_tearing_control_v1). "
+                "If fullscreen stays at 60 FPS, switch your desktop login session to X11/Xorg for uncapped FPS.",
+                "info",
+            )
+        self._progress("Launching Astren Client...", 100, 100)
 
+        if not final_cmd or not str(final_cmd[0] or "").strip():
+            raise FileNotFoundError(
+                f"Launch executable is missing for {plan.get('launch_version') or 'selected profile'}."
+            )
+        if is_windows() and isinstance(final_cmd[0], str) and final_cmd[0].startswith("\\\\?\\"):
+            final_cmd[0] = final_cmd[0][4:]
         popen_kwargs: dict[str, Any] = {
             "cwd": str(plan["game_dir"]),
             "env": launch_env,
+            "stdin": subprocess.DEVNULL,
             "stdout": subprocess.PIPE,
             "stderr": subprocess.STDOUT,
             "text": True,
             "encoding": "utf-8",
             "errors": "replace",
         }
+        _win_timer_active = False
         if is_windows():
-            configure_windows_gpu_and_fullscreen(plan["java_exe"], launch_env)
+            _win_gpu_res = configure_windows_gpu_and_fullscreen(plan["java_exe"], launch_env)
+            _win_timer_active = set_windows_high_res_timer(True)
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            win_boosts = ["DirectSwap"]
+            if _win_gpu_res.get("applied"):
+                win_boosts.append("HighPerfGPU+NoFSO")
+            if _win_timer_active:
+                win_boosts.append("1msTimer")
             if high_prio:
                 flags |= getattr(subprocess, "HIGH_PRIORITY_CLASS", getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0))
+                win_boosts.append("HighPrio")
+            else:
+                try:
+                    from .platform_utils import get_windows_power_info
+                    if get_windows_power_info().get("on_ac", True):
+                        flags |= getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0x00008000)
+                        win_boosts.append("AboveNormalPrio")
+                except Exception:
+                    pass
             popen_kwargs["creationflags"] = flags
+            self._log(f"Windows Boost active: {'+'.join(win_boosts)}")
         elif is_macos():
             final_cmd, launch_env, mac_boosts = build_macos_launch_env_and_cmd(final_cmd, launch_env)
             popen_kwargs["env"] = launch_env
             if mac_boosts:
                 self._log(f"macOS Boost active: {'+'.join(mac_boosts)}")
+            try:
+                from .platform_utils import get_macos_low_power_mode, is_macos_rosetta
+                if is_macos_rosetta():
+                    self._log("macOS Notice: Running under Rosetta 2 x86_64 — switch to native Apple Silicon ARM64 Java for +40-80% FPS.", "warn")
+                if get_macos_low_power_mode():
+                    self._log("macOS Notice: Low Power Mode is ON — disable it in Battery settings for maximum FPS.", "warn")
+            except Exception:
+                pass
         gc.collect()
         proc = subprocess.Popen(final_cmd, **popen_kwargs)
         if not is_windows() and high_prio and hasattr(os, "setpriority") and hasattr(os, "PRIO_PROCESS"):
@@ -2746,6 +2852,8 @@ class LauncherEngine:
                     except Exception:
                         pass
                 # Only allow a new launch after all callbacks and cleanup finish.
+                if _win_timer_active:
+                    set_windows_high_res_timer(False)
                 self._active_process = None
 
         threading.Thread(target=stream_logs, daemon=True).start()
@@ -2794,7 +2902,7 @@ class LauncherEngine:
             removed = int(rust_res.get("removed", 0))
             freed_mb = float(rust_res.get("freed_mb", 0.0))
             gc.collect()
-            self._log(f"Obsidian Turbo Clean (Rust): removed {removed} temp items, freed {freed_mb} MB.", "success")
+            self._log(f"Astren Turbo Clean (Rust): removed {removed} temp items, freed {freed_mb} MB.", "success")
             return {"removed": removed, "removed_files": removed, "freed_mb": freed_mb}
 
         freed_bytes = 0
@@ -2816,7 +2924,7 @@ class LauncherEngine:
                     pass
         freed_mb = round(freed_bytes / (1024 * 1024), 2)
         gc.collect()
-        self._log(f"Obsidian Turbo Clean: removed {removed} temp items, freed {freed_mb} MB.", "success")
+        self._log(f"Astren Turbo Clean: removed {removed} temp items, freed {freed_mb} MB.", "success")
         return {"removed": removed, "removed_files": removed, "freed_mb": freed_mb}
 
     def ping_saved_servers(self) -> dict[str, dict[str, Any]]:
@@ -2831,7 +2939,7 @@ class LauncherEngine:
         return ping_servers_batch(addrs, timeout=2.0)
 
     def restore_options_backup(self) -> dict[str, Any]:
-        """Restore original pre-Obsidian options.txt and mod configs for the active profile."""
+        """Restore original pre-Astren options.txt and mod configs for the active profile."""
         return restore_options_backup(self._active_game_dir())
 
     def backup_active_instance(self) -> dict[str, Any]:
@@ -2880,14 +2988,8 @@ class LauncherEngine:
     # Zero-File-Manager Content Suite: Mods Import, Resource Packs,
     # Shaders, Worlds (Backup / Duplicate / Delete / Import), Screenshots
     # ------------------------------------------------------------------
-    def get_shift_gui_config(self) -> dict[str, Any]:
-        return get_shift_gui_config(self._active_game_dir())
-
-    def save_shift_gui_config(self, cfg: dict[str, Any]) -> dict[str, Any]:
-        return save_shift_gui_config(self._active_game_dir(), cfg)
-
     def get_internal_mod_status(self) -> dict[str, Any]:
-        """Return internal ObsidianClient core mod support, integrity, and live telemetry."""
+        """Return internal AstrenClient core mod support, integrity, and live telemetry."""
         mc_ver = str(self._config.get("game.version", "1.21.4") or "1.21.4")
         loader = str(self._config.get("game.loader", "fabric") or "fabric")
         gdir = self._active_game_dir()
@@ -2957,7 +3059,7 @@ class LauncherEngine:
     def list_resource_packs(self) -> list[dict[str, Any]]:
         return [
             p for p in self._list_pack_folder("resourcepacks")
-            if p.get("filename") != OBSIDIAN_MUTE_MUSIC_PACK
+            if p.get("filename") != ASTREN_MUTE_MUSIC_PACK
         ]
 
     def import_resource_pack(self, src_path: str) -> list[dict[str, Any]]:
@@ -2974,7 +3076,7 @@ class LauncherEngine:
         return self.list_resource_packs()
 
     def delete_resource_pack(self, filename: str) -> list[dict[str, Any]]:
-        if Path(filename).name == OBSIDIAN_MUTE_MUSIC_PACK:
+        if Path(filename).name == ASTREN_MUTE_MUSIC_PACK:
             return self.list_resource_packs()
         target = (self._active_game_dir() / "resourcepacks" / Path(filename).name).resolve()
         root = (self._active_game_dir() / "resourcepacks").resolve()
@@ -3059,7 +3161,7 @@ class LauncherEngine:
                 if pname not in ("java", "javaw", "java.exe", "javaw.exe"):
                     continue
                 cmdline = " ".join(str(a) for a in (p.info.get("cmdline") or [])).lower()
-                if game_dir_str in cmdline or "net.minecraft.client.main.main" in cmdline or "net.fabricmc.loader" in cmdline:
+                if game_dir_str in cmdline or (("--gamedir" not in cmdline) and ("net.minecraft.client.main.main" in cmdline or "net.fabricmc.loader" in cmdline)):
                     raise RuntimeError(f"Close Minecraft before {action}.")
         except RuntimeError:
             raise
@@ -3237,30 +3339,75 @@ class LauncherEngine:
         return self.list_screenshots()
 
     def install_desktop_shortcut(self) -> dict[str, Any]:
-        """Install Obsidian Client into the Linux Application Menu with zero terminal needed."""
-        if not is_linux():
-            return {"ok": False, "message": "Desktop menu shortcut installer is for Linux."}
+        """Install a native Astren Client shortcut on Windows (Desktop + Start Menu), macOS (Desktop), or Linux (App Menu)."""
         project_root = Path(__file__).resolve().parent.parent
+        if is_windows():
+            target = Path(sys.executable) if getattr(sys, "frozen", False) else (project_root / "START-HERE.bat")
+            icon_ico = project_root / "ui" / "icons" / "astren.ico"
+            desktop_dir = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop"
+            start_dir = Path(os.environ.get("APPDATA", str(Path.home()))) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+            created: list[str] = []
+            for base_dir in (desktop_dir, start_dir):
+                if not base_dir.exists():
+                    continue
+                lnk = base_dir / "Astren Client.lnk"
+                ps_script = (
+                    "$ws = New-Object -ComObject WScript.Shell; "
+                    f"$s = $ws.CreateShortcut('{str(lnk).replace(chr(39), chr(39)*2)}'); "
+                    f"$s.TargetPath = '{str(target).replace(chr(39), chr(39)*2)}'; "
+                    f"$s.WorkingDirectory = '{str(project_root).replace(chr(39), chr(39)*2)}'; "
+                    + (f"$s.IconLocation = '{str(icon_ico).replace(chr(39), chr(39)*2)}'; " if icon_ico.is_file() else "")
+                    + "$s.Description = 'Astren Client v1.0 Minecraft Launcher'; "
+                    "$s.Save()"
+                )
+                try:
+                    proc = subprocess.run(
+                        ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps_script],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                    if proc.returncode == 0 and lnk.is_file():
+                        created.append(str(lnk))
+                except Exception:
+                    continue
+            if created:
+                return {"ok": True, "path": created[0], "message": "Created Astren Client shortcut on Windows Desktop & Start Menu!"}
+            return {"ok": False, "message": "Could not create Windows shortcut via PowerShell."}
+
+        if is_macos():
+            desktop_dir = Path.home() / "Desktop"
+            desktop_dir.mkdir(parents=True, exist_ok=True)
+            cmd_path = desktop_dir / "Astren Client.command"
+            launch_target = project_root / "START-HERE.command"
+            cmd_path.write_text(
+                f'#!/usr/bin/env bash\nexec "{launch_target}" "$@"\n',
+                encoding="utf-8",
+            )
+            cmd_path.chmod(0o755)
+            return {"ok": True, "path": str(cmd_path), "message": "Created Astren Client.command shortcut on your macOS Desktop!"}
+
         apps_dir = Path.home() / ".local" / "share" / "applications"
         apps_dir.mkdir(parents=True, exist_ok=True)
-        desktop_file = apps_dir / "obsidian-client.desktop"
+        desktop_file = apps_dir / "astren-client.desktop"
         exec_cmd = f'"{project_root / "run_linux.sh"}"'
-        icon_path = project_root / "ui" / "icons" / "obsidian-256.png"
+        icon_path = project_root / "ui" / "icons" / "astren-256.png"
         desktop_file.write_text(
             f"""[Desktop Entry]
 Type=Application
-Name=Obsidian Client
-Comment=Next-Gen Minecraft Java Client (Black Diamond Edition)
+Name=Astren Client
+Comment=Astren Client v1.0 — Ember Slate Minecraft Java Launcher
 Exec={exec_cmd}
 Icon={icon_path}
 Categories=Game;
 Terminal=false
-StartupWMClass=Obsidian Client
+StartupWMClass=Astren Client
 """,
             encoding="utf-8",
         )
         desktop_file.chmod(0o755)
-        return {"ok": True, "path": str(desktop_file), "message": "Added Obsidian Client to your Linux Applications Menu!"}
+        return {"ok": True, "path": str(desktop_file), "message": "Added Astren Client to your Linux Applications Menu!"}
 
     def install_pack_from_url(self, kind: str, title: str, download_url: str, filename: str) -> dict[str, Any]:
         sub = "resourcepacks" if kind == "resourcepack" else "shaderpacks"
@@ -3314,7 +3461,7 @@ StartupWMClass=Obsidian Client
         }
 
     def import_profile_archive(self, zip_path: str) -> dict[str, Any]:
-        """Import a portable .obsprofile.zip into a new isolated Obsidian Client profile."""
+        """Import a portable .obsprofile.zip into a new isolated Astren Client profile."""
         src = Path(zip_path)
         if not src.exists() or not src.is_file() or not zipfile.is_zipfile(src):
             raise ValueError("Please choose a valid .zip / .obsprofile.zip archive.")
@@ -3652,7 +3799,7 @@ StartupWMClass=Obsidian Client
         )
         safe_ram = clamp_safe_ram_mb(int(prof["ram_mb"]), total_ram_mb=int(prof["total_ram_mb"]))
         min_ram = min(safe_ram, int(prof["min_ram_mb"]))
-        jvm_preset = str(prof.get("recommended_jvm_preset") or prof.get("jvm_preset") or "obsidian_ultra")
+        jvm_preset = str(prof.get("recommended_jvm_preset") or prof.get("jvm_preset") or "astren_ultra")
         gpu = prof.get("gpu") or {}
         if apply_to_disk:
             self._config.update({

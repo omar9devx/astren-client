@@ -14,11 +14,11 @@ class TestV24Hardening(unittest.TestCase):
         from launcher.validators import validate_https_url
 
         self.assertEqual(
-            validate_https_url("https://github.com/omar9devx/obsidian-client", {"github.com"}),
-            "https://github.com/omar9devx/obsidian-client",
+            validate_https_url("https://github.com/omar9devx/astren-client", {"github.com"}),
+            "https://github.com/omar9devx/astren-client",
         )
         for bad in (
-            "http://github.com/omar9devx/obsidian-client",
+            "http://github.com/omar9devx/astren-client",
             "file:///etc/passwd",
             "javascript:alert(1)",
             "https://user:pass@github.com/repo",
@@ -96,6 +96,7 @@ class TestV24Hardening(unittest.TestCase):
 
     def test_ultra_fps_and_borderless_configs(self) -> None:
         import json
+        from launcher.platform_utils import is_linux
         from launcher.fps_optimizer import (
             apply_safe_game_optimizations,
             build_optimized_jvm_args,
@@ -130,8 +131,12 @@ class TestV24Hardening(unittest.TestCase):
             self.assertFalse(sod["performance"]["use_no_error_gl_context"])
 
             cwb = json.loads((gdir / "config" / "cubes-without-borders.json").read_text(encoding="utf-8"))
-            self.assertEqual(cwb["fullscreenType"], "BORDERLESS")
-            self.assertTrue(cwb["borderlessFullscreen"])
+            if is_linux():
+                self.assertEqual(cwb["fullscreenType"], "FULLSCREEN")
+                self.assertFalse(cwb["borderlessFullscreen"])
+            else:
+                self.assertEqual(cwb["fullscreenType"], "BORDERLESS")
+                self.assertTrue(cwb["borderlessFullscreen"])
 
     def test_v23_crash_config_auto_healer_and_mod_quarantine(self) -> None:
         import json

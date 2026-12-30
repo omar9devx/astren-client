@@ -1,4 +1,4 @@
-"""Adaptive 7-Tier Hardware Performance Engine for Obsidian Client.
+"""Adaptive 7-Tier Hardware Performance Engine for Astren Client.
 
 Automatically classifies PCs across 7 granular tiers:
   ultra_low   -> Very Low-End / Potato PC (<= 4 GB RAM or <= 2 cores)
@@ -68,25 +68,28 @@ def _probe_gpu_name_raw() -> str:
         except OSError:
             pass
     elif sys_name == "windows":
-        try:
-            proc = subprocess.run(
-                ["wmic", "path", "win32_VideoController", "get", "name"],
-                capture_output=True,
-                text=True,
-                timeout=2,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            if proc.returncode == 0:
-                names = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip() and ln.strip().lower() != "name"]
-                if names:
-                    # Prefer discrete GPU over integrated when multiple adapters exist
-                    for n in names:
-                        nl = n.lower()
-                        if any(k in nl for k in ("nvidia", "geforce", "rtx", "gtx", "radeon rx", "arc")):
-                            return n
-                    return names[0]
-        except Exception:
-            pass
+        names: list[str] = []
+        cflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        # Try PowerShell CIM first (Windows 11 24H2+ removed wmic.exe), fallback to wmic
+        for cmd in (
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", "(Get-CimInstance Win32_VideoController).Name"],
+            ["wmic", "path", "win32_VideoController", "get", "name"],
+        ):
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=2.5, creationflags=cflags)
+                if proc.returncode == 0 and proc.stdout:
+                    names = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip() and ln.strip().lower() != "name"]
+                    if names:
+                        break
+            except Exception:
+                continue
+        if names:
+            for n in names:
+                nl = n.lower()
+                if any(k in nl for k in ("nvidia", "geforce", "rtx", "gtx", "radeon rx", "radeon pro", "arc b", "arc a", "quadro")):
+                    return n
+            non_basic = [n for n in names if "microsoft basic" not in n.lower()]
+            return non_basic[0] if non_basic else names[0]
     elif sys_name == "darwin":
         try:
             proc = subprocess.run(
@@ -103,11 +106,18 @@ def _probe_gpu_name_raw() -> str:
                 ["system_profiler", "SPDisplaysDataType"],
                 capture_output=True, text=True, timeout=3, check=False,
             )
+            chips: list[str] = []
             for line in (proc.stdout or "").splitlines():
                 if "chipset model:" in line.lower():
                     val = line.split(":", 1)[1].strip()
                     if val:
-                        return val
+                        chips.append(val)
+            if chips:
+                for c in chips:
+                    cl = c.lower()
+                    if any(k in cl for k in ("apple", "radeon", "amd", "nvidia")):
+                        return c
+                return chips[0]
         except Exception:
             pass
         if platform.machine().lower() in ("arm64", "aarch64"):
@@ -135,33 +145,63 @@ def detect_gpu_info(gpu_name: str | None = None) -> dict[str, Any]:
     raw = (gpu_name if gpu_name is not None else _probe_gpu_name_raw()).strip() or "Unknown GPU"
     low = raw.lower()
 
-    if any(k in low for k in ("nvidia", "geforce", "rtx", "gtx", "quadro")):
+    if any(k in low for k in ("nvidia", "geforce", "rtx", "gtx", "quadro", "titan", "tesla", "mx550", "mx450", "mx350", "mx250", "mx150")):
         vendor = "nvidia"
-    elif any(k in low for k in ("amd", "radeon", "rx ", "vega", "ryzen")):
+    elif any(k in low for k in ("amd", "radeon", "rx ", "vega", "ryzen", "vangogh", "aerith", "sepia", "custom gpu 0405", "8060s", "8050s", "890m", "880m", "780m", "760m", "740m", "680m", "660m")):
         vendor = "amd"
-    elif any(k in low for k in ("intel", "uhd", "iris", "hd graphics", "arc")):
+    elif any(k in low for k in ("intel", "uhd", "iris", "hd graphics", "arc", "xe2")):
         vendor = "intel"
     elif "apple" in low or any(k in low for k in ("m1", "m2", "m3", "m4", "m5")):
         vendor = "apple"
+    elif any(k in low for k in ("qualcomm", "adreno", "snapdragon")):
+        vendor = "qualcomm"
     else:
         vendor = "unknown"
 
     supports_nvidium = False
     if vendor == "nvidia":
-        if any(k in low for k in ("rtx", "gtx 16", "1650", "1660", "ada", "4090", "4080", "4070", "4060", "3090", "3080", "3070", "3060", "3050", "2080", "2070", "2060", "5090", "5080", "5070", "5060")):
+        if any(k in low for k in (
+            "rtx", "gtx 16", "1650", "1660", "ada", "blackwell", "l40", "titan rtx",
+            "5090", "5080", "5070", "5060", "5050",
+            "4090", "4080", "4070", "4060", "4050",
+            "3090", "3080", "3070", "3060", "3050",
+            "2080", "2070", "2060",
+        )):
             supports_nvidium = True
 
-    if vendor == "nvidia" and any(k in low for k in ("rtx", "5090", "5080", "5070", "4090", "4080", "4070", "4060", "3090", "3080", "3070", "3060", "2080", "2070")):
+    if vendor == "nvidia" and any(k in low for k in (
+        "rtx", "5090", "5080", "5070", "5060", "4090", "4080", "4070", "4060",
+        "3090", "3080", "3070", "3060", "2080", "2070", "titan", "ada", "l40", "1080",
+    )):
         gpu_class = "dedicated_high"
-    elif vendor == "amd" and any(k in low for k in ("rx 67", "rx 68", "rx 69", "rx 77", "rx 78", "rx 79", "rx 90")):
+    elif vendor == "amd" and any(k in low for k in (
+        "rx 6650", "rx 67", "rx 68", "rx 69",
+        "rx 76", "rx 77", "rx 78", "rx 79",
+        "rx 90", "w7900", "w7800", "w7700", "w6800",
+    )):
+        gpu_class = "dedicated_high"
+    elif vendor == "intel" and any(k in low for k in ("arc b5", "arc a7", "arc a580")):
         gpu_class = "dedicated_high"
     elif vendor == "apple" and any(k in low for k in ("pro", "max", "ultra")):
         gpu_class = "dedicated_high"
     elif vendor == "apple":
         gpu_class = "dedicated_mid"
-    elif vendor == "nvidia" or (vendor == "amd" and ("rx " in low or "r9 " in low)) or (vendor == "intel" and "arc" in low):
+    elif vendor == "nvidia" and any(k in low for k in ("mx150", "mx250", "mx350", "mx450", "mx550")):
+        gpu_class = "integrated_modern"
+    elif (
+        vendor == "nvidia"
+        or (vendor == "amd" and any(k in low for k in ("rx ", "r9 ", "radeon pro", "8060s", "8050s")))
+        or (vendor == "intel" and any(k in low for k in ("arc a3", "arc pro", "arc b")))
+    ):
         gpu_class = "dedicated_mid"
-    elif vendor == "apple" or any(k in low for k in ("iris xe", "680m", "780m", "890m")):
+    elif (
+        (vendor == "qualcomm" and any(k in low for k in ("x1", "x2", "snapdragon x", "8cx", "elite", "plus")))
+        or any(k in low for k in (
+            "iris xe", "iris plus", "arc 140v", "arc 130v", "arc 140t", "arc 130t", "arc graphics", "xe2",
+            "890m", "880m", "780m", "760m", "740m", "680m", "660m",
+            "vangogh", "aerith", "sepia", "custom gpu 0405", "z1 extreme", "z2",
+        ))
+    ):
         gpu_class = "integrated_modern"
     else:
         gpu_class = "integrated_weak"
@@ -198,7 +238,7 @@ def recommend_optimal_jvm_preset(
         return "extreme_fps"
     if java_major >= 21 and total_ram_mb >= 8192 and cpu_cores >= 6:
         return "zgc"
-    return "obsidian_ultra"
+    return "astren_ultra"
 
 
 def classify_sub_tier(total_ram_mb: int | None = None, cpu_cores: int | None = None) -> tuple[str, str]:
@@ -275,7 +315,7 @@ def compute_tier_profile(
     total_ram_mb: int | None = None,
     cpu_cores: int | None = None,
 ) -> dict[str, Any]:
-    """Compute optimal Minecraft & Obsidian Client settings for any of the 3 coarse or 7 granular tiers."""
+    """Compute optimal Minecraft & Astren Client settings for any of the 3 coarse or 7 granular tiers."""
     ram_mb = max(2048, int(total_ram_mb or DEFAULT_SYSTEM_RAM_MB))
     cores = max(1, int(cpu_cores or os.cpu_count() or 4))
 
@@ -350,7 +390,7 @@ def compute_tier_profile(
             "label_ar": "جهاز عادي / لابتوب (سلاسة وفريمات مرتفعة)",
             "ram_mb": alloc,
             "min_ram_mb": min_ram,
-            "jvm_preset": "obsidian_ultra",
+            "jvm_preset": "astren_ultra",
             "parallel_downloads": 6,
             "lite_ui": False,
             "disable_animations": False,
@@ -375,7 +415,7 @@ def compute_tier_profile(
             "label_ar": "جهاز متوسط (أداء متوازن وفريمات عالية)",
             "ram_mb": alloc,
             "min_ram_mb": min_ram,
-            "jvm_preset": "obsidian_ultra",
+            "jvm_preset": "astren_ultra",
             "parallel_downloads": 8,
             "lite_ui": False,
             "extreme_options": False,
@@ -399,7 +439,7 @@ def compute_tier_profile(
             "label_ar": "جهاز متوسط عالي (أداء توربو وفريمات فائقة)",
             "ram_mb": alloc,
             "min_ram_mb": min(alloc, 1536),
-            "jvm_preset": "obsidian_ultra",
+            "jvm_preset": "astren_ultra",
             "parallel_downloads": 12,
             "lite_ui": False,
             "extreme_options": False,
@@ -423,7 +463,7 @@ def compute_tier_profile(
             "label_ar": "جهاز عالي جداً (أقصى قوة واستجابة)",
             "ram_mb": alloc,
             "min_ram_mb": min(alloc, 2048),
-            "jvm_preset": "obsidian_ultra",
+            "jvm_preset": "astren_ultra",
             "parallel_downloads": 16,
             "lite_ui": False,
             "extreme_options": False,
@@ -444,11 +484,11 @@ def compute_tier_profile(
     return {
         "tier": "high",
         "sub_tier": "high",
-        "label_en": "High-End Gaming PC (Obsidian Ultra)",
-        "label_ar": "جهاز عالي / جيمنج (Obsidian Ultra)",
+        "label_en": "High-End Gaming PC (Astren Ultra)",
+        "label_ar": "جهاز عالي / جيمنج (Astren Ultra)",
         "ram_mb": alloc,
         "min_ram_mb": min_ram,
-        "jvm_preset": "obsidian_ultra",
+        "jvm_preset": "astren_ultra",
         "parallel_downloads": 16,
         "lite_ui": False,
         "extreme_options": False,

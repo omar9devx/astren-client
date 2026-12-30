@@ -1,4 +1,4 @@
-//! Native JVM Flag, GC & Frame-Pacing Tuning Engine for Obsidian Client.
+//! Native JVM Flag, GC & Frame-Pacing Tuning Engine for Astren Client.
 //!
 //! Handles Java 8–25 compatibility, Generational ZGC (sub-1ms pauses),
 //! ultra-low-stutter G1GC (`obsidian_ultra`/`hyperdrive`), zero-swap low-RAM
@@ -100,7 +100,7 @@ pub fn build_optimized_jvm_args_with_env(
     let safe_max = max_ram_mb.clamp(512, 32768);
     let safe_min = min_ram_mb.clamp(256, safe_max);
     let p = if preset.trim().is_empty() {
-        "obsidian_ultra".to_string()
+        "astren_ultra".to_string()
     } else {
         preset.trim().to_lowercase()
     };
@@ -142,7 +142,7 @@ pub fn build_optimized_jvm_args_with_env(
             ]);
     } else if cfg!(target_os = "macos") {
         base.push("-XstartOnFirstThread".to_string());
-        base.push("-Xdock:name=Obsidian Client".to_string());
+        base.push("-Xdock:name=Astren Client".to_string());
     }
     if java_major >= 24 {
         base.push("-XX:+UseCompactObjectHeaders".to_string());
@@ -152,8 +152,13 @@ pub fn build_optimized_jvm_args_with_env(
     }
     if java_major >= 17 {
         base.push("-XX:+SegmentedCodeCache".to_string());
+        base.push("-XX:+UseFastUnorderedTimeStamps".to_string());
+        base.push("-XX:+AlwaysActAsServerClassMachine".to_string());
     }
-    if !matches!(p.as_str(), "low_end" | "extreme_fps" | "low_ram" | "obsidian_lokey")
+    if !matches!(
+        p.as_str(),
+        "low_end" | "extreme_fps" | "low_ram" | "astren_lokey" | "astren_mini" | "astren_lite" | "obsidian_mini" | "obsidian_lite"
+    )
         && (3072..=12288).contains(&safe_max)
     {
         base.push("-XX:+AlwaysPreTouch".to_string());
@@ -171,7 +176,7 @@ pub fn build_optimized_jvm_args_with_env(
             }
             dedupe_flags(base)
         }
-        "hyperdrive" | "obsidian_ultra" => {
+        "hyperdrive" | "astren_ultra" | "obsidian_ultra" => {
             let pgc = if cores <= 4 {
                 2
             } else if cores <= 8 {
@@ -213,7 +218,7 @@ pub fn build_optimized_jvm_args_with_env(
             }
             dedupe_flags(base)
         }
-        "obsidian_cloor" => {
+        "astren_cloor" => {
             let mut flags = base;
             let c2_turbo: [&str; 8] = [
                 "-XX:+UseNUMA",
@@ -283,7 +288,7 @@ pub fn build_optimized_jvm_args_with_env(
                 dedupe_flags(flags)
             }
         }
-        "obsidian_lokey" => {
+        "astren_lokey" => {
             let mut flags = base;
             if java_major >= 21 && safe_max >= 256 {
                 let soft_mb = (((safe_max as f64 * 0.90) as u32 / 32) * 32)
@@ -365,7 +370,7 @@ pub fn build_optimized_jvm_args_with_env(
             }
             dedupe_flags(base)
         }
-        "obsidian_mini" | "obsidian_lite" | "extreme_fps" | "low_ram" | "low_end" => {
+        "astren_mini" | "astren_lite" | "obsidian_mini" | "obsidian_lite" | "extreme_fps" | "low_ram" | "low_end" => {
             base.extend([
                 "-XX:+UseG1GC".to_string(),
                 "-XX:+UseStringDeduplication".to_string(),

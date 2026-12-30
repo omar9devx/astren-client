@@ -1,4 +1,4 @@
-# Contributor policy for ObsidianClient
+# Contributor policy for AstrenClient
 
 ## Shift GUI release lock
 

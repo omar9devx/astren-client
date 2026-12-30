@@ -1,4 +1,4 @@
-"""Tests for expanded native Rust obsidian-core capabilities and seamless Python fallbacks."""
+"""Tests for expanded native Rust astren-core capabilities and seamless Python fallbacks."""
 import json
 import subprocess
 import tempfile
@@ -37,7 +37,7 @@ class RustExpansionTests(unittest.TestCase):
             root = Path(tmp)
             f1 = root / "mod.jar"
             f1.write_bytes(b"abc")
-            fake_bin = root / "obsidian-core"
+            fake_bin = root / "astren-core"
             fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
 
             fake_hash_out = json.dumps([{"path": str(f1), "sha1": "a999", "sha256": "ba78", "size": 3, "ok": True}])
@@ -60,7 +60,7 @@ class RustExpansionTests(unittest.TestCase):
             root = Path(tmp)
             z = root / "evil.zip"
             z.write_bytes(b"PK")
-            fake_bin = root / "obsidian-core"
+            fake_bin = root / "astren-core"
             fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
 
             rejected = MagicMock(returncode=1, stdout="", stderr="Unsafe archive entry path: ../escape.txt")
@@ -155,7 +155,7 @@ class RustExpansionTests(unittest.TestCase):
     def test_new_rust_bridge_wrappers_invoke_exact_subcommands(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            fake_bin = root / "obsidian-core"
+            fake_bin = root / "astren-core"
             fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
             with patch.object(rust_bridge, "find_rust_core_binary", return_value=fake_bin),                  patch.object(rust_bridge.subprocess, "run") as mock_run:
                 mock_run.return_value = MagicMock(returncode=0, stdout='{"ok": true, "healthy": true, "instances": [], "servers": []}')
@@ -183,11 +183,11 @@ class RustExpansionTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            payload = root / "ObsidianClient-Setup-2.4.0.exe"
+            payload = root / "AstrenClient-Setup-2.4.0.exe"
             payload.write_bytes(b"obsidian-v2.4-binary")
             digest = hashlib.sha256(b"obsidian-v2.4-binary").hexdigest()
             manifest = root / "SHA256SUMS.txt"
-            manifest.write_text(f"{digest}  ObsidianClient-Setup-2.4.0.exe\n", encoding="utf-8")
+            manifest.write_text(f"{digest}  AstrenClient-Setup-2.4.0.exe\n", encoding="utf-8")
 
             with patch.object(rust_bridge, "find_rust_core_binary", return_value=None):
                 res_direct = updater.verify_update_sha256(payload, digest)
@@ -245,7 +245,7 @@ class RustExpansionTests(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         rs = (root / "rust_core" / "src" / "main.rs").read_text(encoding="utf-8")
         cargo = (root / "rust_core" / "Cargo.toml").read_text(encoding="utf-8")
-        self.assertIn('opt-level = "z"', cargo)
+        self.assertIn('opt-level = 3', cargo)
         self.assertIn('default-features = false', cargo)
         for cmd in (
             "detect-gpu", "read-options", "audit-assets", "parse-mrpack",
@@ -255,7 +255,7 @@ class RustExpansionTests(unittest.TestCase):
         self.assertEqual(rs.count(".unwrap()"), 0)
 
         with tempfile.TemporaryDirectory() as tmp:
-            fake_bin = Path(tmp) / "obsidian-core"
+            fake_bin = Path(tmp) / "astren-core"
             fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
             with patch.object(rust_bridge, "find_rust_core_binary", return_value=fake_bin), \
                  patch.object(rust_bridge.subprocess, "run") as mock_run:
@@ -290,7 +290,7 @@ class RustExpansionTests(unittest.TestCase):
             self.assertIn(f'"{cmd}"', main_rs)
 
         with tempfile.TemporaryDirectory() as tmp:
-            fake_bin = Path(tmp) / "obsidian-core"
+            fake_bin = Path(tmp) / "astren-core"
             fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
             with patch.object(rust_bridge, "find_rust_core_binary", return_value=fake_bin), \
                  patch.object(rust_bridge.subprocess, "run") as mock_run:
@@ -317,7 +317,7 @@ class RustExpansionTests(unittest.TestCase):
         self.assertIn("ui_rank_palette", js_src)
 
         with tempfile.TemporaryDirectory() as tmp:
-            fake_bin = Path(tmp) / "obsidian-core"
+            fake_bin = Path(tmp) / "astren-core"
             fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
             with patch.object(rust_bridge, "find_rust_core_binary", return_value=fake_bin), \
                  patch.object(rust_bridge.subprocess, "run") as mock_run:

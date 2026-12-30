@@ -1,0 +1,11 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+
+[[mods]]
+modId="astren_mize"
+version="${version}"
+displayName="AstrenMize"
+logoFile="assets/astren_mize/icon.png"
+authors="Astren Client Contributors"
+description='''Clean-room MIT in-game Optimization Engine & Ember Slate UI Overhaul for AstrenClient v1.0.'''

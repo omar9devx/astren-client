@@ -1,4 +1,4 @@
-"""Native high-speed, multi-mirror parallel Game & Mod Loader Installer for Obsidian Client v2.
+"""Native high-speed, multi-mirror parallel Game & Mod Loader Installer for Astren Client v2.
 
 Supports Vanilla, Fabric, Quilt, Forge, and NeoForge across Minecraft 1.8.9 through 26.4+
 with zero single-point-of-failure hosts, RFC-style IPv4-first dual-stack connections,
@@ -22,7 +22,6 @@ from typing import Any, Callable
 from concurrent.futures import ThreadPoolExecutor
 
 from .download_manager import (
-    DownloadCancelledError,
     DownloadManager,
     build_mirror_urls,
     resilient_fetch_json,

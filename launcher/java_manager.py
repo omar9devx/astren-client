@@ -115,10 +115,39 @@ class JavaManager:
         if not force_refresh and self._local_cache is not None and (now - self._local_cache_ts) < 180:
             return self._local_cache
 
+        # Fast native Rust Java discovery (scans managed + JAVA_HOME + PATH + OS JDK roots + probes -version)
+        try:
+            from .rust_bridge import rust_discover_java
+            rust_found = rust_discover_java(JAVA_DIR if JAVA_DIR.exists() else None)
+            if isinstance(rust_found, list) and rust_found:
+                java_root_str = str(JAVA_DIR.resolve()) if JAVA_DIR.exists() else ""
+                results: list[dict[str, Any]] = []
+                for item in rust_found:
+                    if not isinstance(item, dict):
+                        continue
+                    jp = str(item.get("path") or "").strip()
+                    maj = int(item.get("major") or 0)
+                    if not jp or maj <= 0 or not Path(jp).is_file():
+                        continue
+                    managed = bool(java_root_str and jp.startswith(java_root_str))
+                    results.append({
+                        "path": jp,
+                        "major": maj,
+                        "managed": managed,
+                        "label": f"Java {maj} ({'Managed' if managed else 'System'})",
+                        "engine": "rust",
+                    })
+                if results:
+                    self._local_cache = results
+                    self._local_cache_ts = now
+                    return results
+        except Exception:
+            pass
+
         candidates: list[Path] = []
         exe_name = "java.exe" if is_windows() else "java"
 
-        # 0. Fast native Rust Java directory pre-scan when obsidian-core is available
+        # 0. Fast native Rust Java directory pre-scan when astren-core is available
         rust_scan_dirs: list[Path] = []
         if JAVA_DIR.exists():
             rust_scan_dirs.append(JAVA_DIR)
@@ -152,10 +181,15 @@ class JavaManager:
                 base = os.environ.get(root_env)
                 if not base:
                     continue
-                for vendor in ("Java", "Eclipse Adoptium", "AdoptOpenJDK", "Microsoft", "Zulu", "BellSoft"):
+                for vendor in ("Java", "Eclipse Adoptium", "AdoptOpenJDK", "Microsoft", "Zulu", "BellSoft", "Amazon Corretto", "Semeru", "GraalVM"):
                     folder = Path(base) / vendor
                     if folder.exists():
                         for exe in folder.glob(f"**/bin/{exe_name}"):
+                            candidates.append(exe)
+            for extra_root in (Path.home() / ".jdks", Path.home() / "scoop" / "apps"):
+                if extra_root.exists():
+                    for pattern in (f"*/bin/{exe_name}", f"*/*/bin/{exe_name}", f"*/current/bin/{exe_name}"):
+                        for exe in extra_root.glob(pattern):
                             candidates.append(exe)
         elif is_linux():
             linux_roots = (
@@ -174,20 +208,25 @@ class JavaManager:
                     for exe in root.glob(pattern):
                         candidates.append(exe)
         elif is_macos():
-            mac_roots = (
+            # Fast targeted patterns avoid walking all of /opt/homebrew/Cellar
+            mac_jvm_roots = (
                 Path("/Library/Java/JavaVirtualMachines"),
                 Path.home() / "Library" / "Java" / "JavaVirtualMachines",
-                Path("/opt/homebrew/opt"),
-                Path("/opt/homebrew/Cellar"),
-                Path("/usr/local/opt"),
                 Path.home() / ".sdkman" / "candidates" / "java",
                 Path.home() / ".asdf" / "installs" / "java",
                 Path.home() / ".local" / "share" / "mise" / "installs" / "java",
+                Path.home() / ".jdks",
             )
-            for root in mac_roots:
+            for root in mac_jvm_roots:
                 if root.exists():
-                    for exe in root.glob(f"**/bin/{exe_name}"):
-                        candidates.append(exe)
+                    for pattern in (f"*/Contents/Home/bin/{exe_name}", f"*/bin/{exe_name}", f"*/*/bin/{exe_name}"):
+                        for exe in root.glob(pattern):
+                            candidates.append(exe)
+            for brew_root in (Path("/opt/homebrew/opt"), Path("/usr/local/opt")):
+                if brew_root.exists():
+                    for pattern in (f"openjdk*/libexec/openjdk.jdk/Contents/Home/bin/{exe_name}", f"openjdk*/bin/{exe_name}"):
+                        for exe in brew_root.glob(pattern):
+                            candidates.append(exe)
 
         # 4. PATH lookup
         which_java = shutil.which("java")
@@ -221,7 +260,7 @@ class JavaManager:
                             "path": resolved,
                             "major": major,
                             "managed": managed,
-                            "label": f"Java {major}" + (" (Obsidian)" if managed else " (System)"),
+                            "label": f"Java {major}" + (" (Astren)" if managed else " (System)"),
                         }
                     )
 
@@ -246,11 +285,11 @@ class JavaManager:
             lts_set = {int(v) for v in rel_data.get("available_lts_releases", [8, 11, 17, 21, 25])}
             api_ok = True
         except Exception:
-            available = [26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 11, 8]
-            lts_set = {8, 11, 17, 21, 25}
+            available = [26, 25, 24, 23, 22, 21, 20, 19, 18, 17]
+            lts_set = {17, 21, 25}
             api_ok = False
 
-        for core in (26, 21, 17, 16, 11, 8):
+        for core in (26, 25, 21, 17):
             if core not in available:
                 available.append(core)
         available = sorted(set(available), reverse=True)
@@ -259,9 +298,7 @@ class JavaManager:
             26: "Latest / Future MC",
             25: "MC 26+ / Next-Gen",
             21: "MC 1.20.5 – 1.21.x (Recommended)",
-            17: "MC 1.18 – 1.20.4",
-            16: "MC 1.17",
-            8: "MC 1.16.5 & Older (1.8.9 PvP)",
+            17: "MC 1.20 – 1.20.4",
         }
 
         os_name, arch = get_adoptium_os_arch()

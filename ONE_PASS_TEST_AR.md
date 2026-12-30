@@ -1,8 +1,8 @@
-# تجربة واحدة لـ Obsidian Client
+# تجربة واحدة لـ Astren Client
 
 ## التشغيل
 
-1. فك ضغط الملف وافتح الطرفية داخل مجلد `ObsidianClient-v2`.
+1. فك ضغط الملف وافتح الطرفية داخل مجلد `AstrenClient-v1.0`.
 2. شغّل:
 
    ```bash
@@ -17,8 +17,8 @@
 6. ارجع للانشر وافتح **Console** ثم اضغط **Export diagnostics**. سيتم إنشاء ZIP محليًا وفتح المجلد؛ راجع محتوياته قبل مشاركته. لا يرسل اللانشر شيئًا تلقائيًا. إخفاء المعلومات الحساسة محاولة فقط وقد يفوّت بيانات؛ لا تشارك كلمات المرور أو رموز الدخول.
 
 إذا فشل التشغيل قبل ظهور اللانشر، راجع سجل البدء:
-`~/.local/share/ObsidianClient/diagnostics/startup.log`
-إذا كنت تستخدم `XDG_DATA_HOME` فالسجل تحت `$XDG_DATA_HOME/ObsidianClient/diagnostics/`.
+`~/.local/share/AstrenClient/diagnostics/startup.log`
+إذا كنت تستخدم `XDG_DATA_HOME` فالسجل تحت `$XDG_DATA_HOME/AstrenClient/diagnostics/`.
 
 عند إبلاغك بالمشاكل، اذكر إصدار اللعبة والـloader ونظام التشغيل، واللي حصل عندك، ويمكنك إرفاق ملف التشخيص بعد مراجعته. لا نحتاج أكثر من نفس جلسة التجربة لجمع المعلومات.
 

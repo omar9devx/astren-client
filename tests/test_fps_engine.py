@@ -1,4 +1,4 @@
-"""Tests for Obsidian Client FPS performance engine, mod configs, Linux env, and reversible restore."""
+"""Tests for Astren Client FPS performance engine, mod configs, Linux env, and reversible restore."""
 import json
 import tempfile
 import unittest
@@ -117,9 +117,14 @@ class FpsEngineTests(unittest.TestCase):
             self.assertEqual(env.get("MESA_VK_WSI_PRESENT_MODE"), "immediate")
 
     def test_linux_fullscreen_anti_60hz_env_and_cwb_windowed_mode(self):
-        _, env, _ = engine.build_linux_launch_env_and_cmd(["java"], force_linux=True, disable_vsync=True)
-        self.assertEqual(env.get("KWIN_DRM_NO_DIRECT_SCANOUT"), "1")
+        _, env, _ = engine.build_linux_launch_env_and_cmd(["java"], force_linux=True, disable_vsync=True, display_backend="x11")
+        self.assertNotIn("KWIN_DRM_NO_DIRECT_SCANOUT", env)
         self.assertEqual(env.get("KWIN_DRM_ALLOW_TEARING"), "1")
+        self.assertEqual(env.get("SDL_VIDEO_WAYLAND_ALLOW_TEARING"), "1")
+        self.assertEqual(env.get("MUTTER_DEBUG_DISABLE_TRIPLE_BUFFERING"), "1")
+        self.assertEqual(env.get("SDL_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR"), "1")
+        self.assertEqual(env.get("SDL_VIDEODRIVER"), "x11")
+        self.assertEqual(env.get("SDL_VIDEO_DRIVER"), "x11")
         self.assertEqual(env.get("DRI_NO_VSYNC"), "1")
         self.assertEqual(env.get("MESA_GLX_SWAP_INTERVAL"), "0")
         self.assertEqual(env.get("__GL_YIELD"), "NOTHING")
@@ -145,14 +150,14 @@ class FpsEngineTests(unittest.TestCase):
             self.assertIn("mixin.perf.cache_strongholds=true", mf)
             self.assertIn("mixin.perf.dynamic_entity_renderers=true", mf)
 
-    def test_obsidian_cloor_v3_zgc_and_c2_turbo_flags(self):
+    def test_astren_cloor_v3_zgc_and_c2_turbo_flags(self):
         from launcher import fps_optimizer
-        flags_25 = fps_optimizer.build_optimized_jvm_args("obsidian_cloor", 25, 2048, 4096)
+        flags_25 = fps_optimizer.build_optimized_jvm_args("astren_cloor", 25, 2048, 4096)
         self.assertIn("-XX:+UseZGC", flags_25)
-        self.assertIn("-XX:ZAllocationSpikeTolerance=4", flags_25)
+        self.assertIn("-XX:ZAllocationSpikeTolerance=5", flags_25)
         self.assertIn("-XX:ZCollectionInterval=0", flags_25)
-        self.assertIn("-XX:CompileThresholdScaling=0.8", flags_25)
-        self.assertIn("-XX:FreqInlineSize=450", flags_25)
+        self.assertIn("-XX:CompileThresholdScaling=0.6", flags_25)
+        self.assertIn("-XX:FreqInlineSize=500", flags_25)
         self.assertIn("-XX:+UseFastUnorderedTimeStamps", flags_25)
         self.assertNotIn("-XX:+UseTransparentHugePages", flags_25)
 
@@ -190,4 +195,216 @@ class FpsEngineTests(unittest.TestCase):
         block = js_src[idx : idx + 500]
         self.assertIn("hideProgress()", block)
         self.assertIn('classList.remove("launching")', block)
+
+    def test_linux_exclusive_fullscreen_cwb_and_lokey_cloor_normal_fps_upgrades(self):
+        from launcher import fps_optimizer
+        with tempfile.TemporaryDirectory() as tmp:
+            gdir = Path(tmp)
+            self.assertTrue(fps_optimizer.ensure_exclusive_fullscreen_cwb_config(gdir))
+            cwb = json.loads((gdir / "config" / "cubes-without-borders.json").read_text(encoding="utf-8"))
+            self.assertEqual(cwb["fullscreenType"], "FULLSCREEN")
+            self.assertFalse(cwb["borderlessFullscreen"])
+
+        cloor = fps_optimizer.build_optimized_jvm_args("astren_cloor", 25, 2048, 4096)
+        self.assertIn("-XX:+UnlockDiagnosticVMOptions", cloor)
+        self.assertIn("-XX:+AggressiveUnboxing", cloor)
+        self.assertIn("-XX:+RangeCheckElimination", cloor)
+        self.assertIn("-XX:LoopUnrollLimit=60", cloor)
+
+        lokey = fps_optimizer.build_optimized_jvm_args("astren_lokey", 25, 2048, 4096)
+        self.assertIn("-XX:+DoEscapeAnalysis", lokey)
+        self.assertIn("-XX:+EliminateAllocations", lokey)
+        self.assertIn("-XX:+UseSuperWord", lokey)
+        self.assertIn("-XX:ZCollectionInterval=0", lokey)
+
+        self.assertIn("-XX:+DoEscapeAnalysis", fps_optimizer.FPS_FLAGS)
+        self.assertIn("-XX:+UseSuperWord", fps_optimizer.FPS_FLAGS)
+        self.assertIn("-XX:MaxGCPauseMillis=20", fps_optimizer.FPS_FLAGS)
+
+    def test_shifter_java_trees_complete_and_sdl3_clean(self):
+        root = Path(__file__).resolve().parent.parent / "astren-shifter"
+        for rel in (
+            "src/main/java/com/astrenclient/shifter/render/HudOverlayRenderer.java",
+            "versions/1.20-1.21/src/main/java/com/astrenclient/shifter/render/HudOverlayRenderer.java",
+        ):
+            src = (root / rel).read_text(encoding="utf-8")
+            for fn in ("private static void renderTargetHud(", "private static void renderFpsGraph(", "private static void renderLowHealthVignette("):
+                self.assertIn(fn, src, f"Missing {fn} in {rel}")
+        # MC 26.4 Fabric/render/mixin files must have zero org.lwjgl.glfw.GLFW imports
+        for rel in (
+            "src/main/java/com/astrenclient/shifter/render/CarbonUi.java",
+            "src/main/java/com/astrenclient/shifter/render/ShifterMenuScreen.java",
+            "src/main/java/com/astrenclient/shifter/render/HudEditorScreen.java",
+            "src/main/java/com/astrenclient/shifter/platform/FabricEntrypoint.java",
+            "src/main/java/com/astrenclient/shifter/mixin/MouseClickMixin.java",
+        ):
+            src = (root / rel).read_text(encoding="utf-8")
+            self.assertNotIn("org.lwjgl.glfw.GLFW", src, f"Legacy GLFW import found in MC 26.4 file {rel}")
+        fov_src = (root / "src/main/java/com/astrenclient/shifter/mixin/GameRendererFovMixin.java").read_text(encoding="utf-8")
+        self.assertIn("CallbackInfoReturnable<Float>", fov_src)
+
+    def test_launcher_and_shifter_onglets_system_wired(self):
+        root = Path(__file__).resolve().parent.parent
+        html = (root / "ui" / "index.html").read_text(encoding="utf-8")
+        js = (root / "ui" / "app.js").read_text(encoding="utf-8")
+        css = (root / "ui" / "styles.css").read_text(encoding="utf-8")
+        self.assertIn('id="workspace-onglets-bar"', html)
+        self.assertIn('id="btn-onglet-modpack-kit"', html)
+        self.assertIn("function openModpackKitOnglets()", js)
+        self.assertIn("function activateOnglet(", js)
+        self.assertIn(".workspace-onglets-bar", css)
+        for rel in (
+            "astren-shifter/src/main/java/com/astrenclient/shifter/render/ShifterMenuScreen.java",
+            "astren-shifter/versions/1.20-1.21/src/main/java/com/astrenclient/shifter/render/ShifterMenuScreen.java",
+        ):
+            src = (root / rel).read_text(encoding="utf-8")
+            self.assertIn("ONGLET_LABELS", src)
+            self.assertIn("renderOngletsBar(", src)
+            self.assertIn("renderProfilesOnglet(", src)
+            self.assertIn("renderGlobalSettingsOnglet(", src)
+
+    def test_ultra_perf_3day_freshness_skips_fast_gc_check(self):
+        from launcher.ultra_perf import is_ultra_perf_fresh
+
+        now = 1_800_000_000.0
+        for days in (0.5, 1.0, 2.0, 3.0):
+            fresh, age = is_ultra_perf_fresh(True, {"calibrated_at": now - days * 86400}, now_ts=now)
+            self.assertTrue(fresh, f"Expected fresh at {days}d")
+            self.assertAlmostEqual(age, days, places=2)
+
+        fresh, age = is_ultra_perf_fresh(True, {"calibrated_at": now - 3.05 * 86400}, now_ts=now)
+        self.assertFalse(fresh)
+        self.assertGreater(age, 3.0)
+
+        self.assertEqual(is_ultra_perf_fresh(False, {"calibrated_at": now - 60}, now_ts=now), (False, None))
+        self.assertEqual(is_ultra_perf_fresh(True, {}, now_ts=now), (False, None))
+
+    def test_high_end_pc_scaling_cloor_chunks_and_gpu(self):
+        from launcher.fps_optimizer import build_optimized_jvm_args, compute_chunk_builder_threads
+        from launcher.hardware_tuner import detect_gpu_info
+
+        flags_hi = build_optimized_jvm_args("astren_cloor", 25, 2048, 8192)
+        self.assertIn("-XX:TLABSize=512k", flags_hi)
+        self.assertIn("-XX:InitialCodeCacheSize=256M", flags_hi)
+        self.assertIn("-XX:ReservedCodeCacheSize=768M", flags_hi)
+
+        self.assertGreaterEqual(compute_chunk_builder_threads(16), 12)
+        self.assertEqual(detect_gpu_info("Intel Arc B580")["gpu_class"], "dedicated_high")
+        self.assertEqual(detect_gpu_info("AMD Radeon RX 9070 XT")["gpu_class"], "dedicated_high")
+        self.assertEqual(detect_gpu_info("NVIDIA GeForce RTX 5080")["gpu_class"], "dedicated_high")
+
+    def test_windows_and_macos_massive_support_upgrades(self):
+        from launcher.fps_optimizer import (
+            build_macos_launch_env_and_cmd,
+            configure_macos_launch_env,
+            configure_windows_gpu_and_fullscreen,
+            set_windows_high_res_timer,
+        )
+        from launcher.platform_utils import get_windows_power_info
+
+        # Windows launch env upgrades (VSync/SDL3/Optimus/AMD)
+        w_env = {}
+        configure_windows_gpu_and_fullscreen("", w_env)
+        self.assertEqual(w_env.get("SDL_VIDEO_VSYNC"), "0")
+        self.assertEqual(w_env.get("SHIM_MCCOMPAT"), "0x800000001")
+        self.assertEqual(w_env.get("DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1"), "1")
+        self.assertIsInstance(set_windows_high_res_timer(True), bool)
+        self.assertIsInstance(get_windows_power_info(), dict)
+
+        # macOS launch env upgrades (Metal/MoltenVK/SDL3 ProMotion)
+        m_env = {}
+        configure_macos_launch_env(m_env)
+        self.assertEqual(m_env.get("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS"), "1")
+        self.assertEqual(m_env.get("MVK_CONFIG_FAST_MATH_ENABLED"), "1")
+        self.assertEqual(m_env.get("MVK_CONFIG_RESUME_LOST_DEVICE"), "1")
+        self.assertEqual(m_env.get("SDL_VIDEO_VSYNC"), "0")
+        _cmd, _menv, boosts = build_macos_launch_env_and_cmd(["java"], {}, prevent_sleep=False, force_macos=True)
+        self.assertIn("MoltenVK", boosts)
+        self.assertIn("MetalTune", boosts)
+
+
+    def test_expanded_gpu_rust_python_win_mac_upgrades(self) -> None:
+        from launcher.hardware_tuner import detect_gpu_info
+        from launcher.platform_utils import (
+            get_macos_low_power_mode,
+            get_macos_version_label,
+            get_windows_gaming_features,
+        )
+        from launcher.fps_optimizer import (
+            configure_macos_launch_env,
+            configure_windows_gpu_and_fullscreen,
+            set_windows_process_priority,
+        )
+        from launcher.download_manager import _make_turbo_session, _sha1_file
+
+        # 1. Expanded GPU matrix across NVIDIA, AMD, Intel, Apple, and Qualcomm
+        rtx_ada = detect_gpu_info("NVIDIA RTX 6000 Ada Generation")
+        self.assertEqual(rtx_ada["vendor"], "nvidia")
+        self.assertEqual(rtx_ada["gpu_class"], "dedicated_high")
+        self.assertTrue(rtx_ada["supports_nvidium"])
+
+        mx450 = detect_gpu_info("NVIDIA GeForce MX450")
+        self.assertEqual(mx450["vendor"], "nvidia")
+        self.assertEqual(mx450["gpu_class"], "integrated_modern")
+
+        rx9070 = detect_gpu_info("AMD Radeon RX 9070 XT")
+        self.assertEqual(rx9070["vendor"], "amd")
+        self.assertEqual(rx9070["gpu_class"], "dedicated_high")
+
+        strix_halo = detect_gpu_info("AMD Radeon 8060S Graphics")
+        self.assertEqual(strix_halo["vendor"], "amd")
+        self.assertEqual(strix_halo["gpu_class"], "dedicated_mid")
+
+        steam_deck = detect_gpu_info("AMD Custom GPU 0405 (VanGogh)")
+        self.assertEqual(steam_deck["vendor"], "amd")
+        self.assertEqual(steam_deck["gpu_class"], "integrated_modern")
+
+        arc_140v = detect_gpu_info("Intel Arc 140V GPU")
+        self.assertEqual(arc_140v["vendor"], "intel")
+        self.assertEqual(arc_140v["gpu_class"], "integrated_modern")
+
+        arc_b580 = detect_gpu_info("Intel Arc B580 Graphics")
+        self.assertEqual(arc_b580["vendor"], "intel")
+        self.assertEqual(arc_b580["gpu_class"], "dedicated_high")
+
+        m4_max = detect_gpu_info("Apple M4 Max GPU")
+        self.assertEqual(m4_max["vendor"], "apple")
+        self.assertEqual(m4_max["gpu_class"], "dedicated_high")
+
+        qcom = detect_gpu_info("Qualcomm Adreno X1-85 GPU")
+        self.assertEqual(qcom["vendor"], "qualcomm")
+        self.assertEqual(qcom["gpu_class"], "integrated_modern")
+
+        # 2. Windows & macOS platform helpers
+        self.assertEqual(get_macos_version_label("15.3"), "macOS 15.3 Sequoia")
+        self.assertEqual(get_macos_version_label("14.7"), "macOS 14.7 Sonoma")
+        self.assertIsInstance(get_macos_low_power_mode(), bool)
+        wg = get_windows_gaming_features()
+        self.assertIn("game_mode", wg)
+        self.assertIn("hags_enabled", wg)
+        self.assertFalse(set_windows_process_priority(0, "above_normal"))
+
+        # 3. Windows & macOS launch env extras
+        wenv: dict[str, str] = {}
+        configure_windows_gpu_and_fullscreen("", wenv)
+        self.assertEqual(wenv.get("VK_LOADER_DEBUG"), "none")
+        menv: dict[str, str] = {}
+        configure_macos_launch_env(menv)
+        self.assertEqual(menv.get("MTL_CAPTURE_ENABLED"), "0")
+        self.assertEqual(menv.get("VK_LOADER_DEBUG"), "none")
+
+        # 4. Python engine fast hashing & 64-pool session
+        sess = _make_turbo_session()
+        self.assertEqual(sess.headers.get("Connection"), "keep-alive")
+        with tempfile.TemporaryDirectory() as td:
+            fp = Path(td) / "sample.bin"
+            fp.write_bytes(b"astren-client-v1.0")
+            digest = _sha1_file(fp)
+            self.assertEqual(len(digest), 40)
+
+        # 5. Rust Core Cargo.toml release profile speed check
+        cargo_txt = Path("rust_core/Cargo.toml").read_text(encoding="utf-8")
+        self.assertIn("opt-level = 3", cargo_txt)
+        self.assertIn('lto = "thin"', cargo_txt)
+        self.assertIn("codegen-units = 4", cargo_txt)
 

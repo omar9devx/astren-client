@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 ENGLISH_USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,16}$")
 ENGLISH_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{2,31}$")
@@ -83,10 +84,8 @@ def validate_safe_filename(name: str) -> str:
     return clean
 
 
-def resolve_within_dir(base_dir: "Path | str", target: "Path | str") -> "Path":
+def resolve_within_dir(base_dir: Path | str, target: Path | str) -> Path:
     """Resolve target path and guarantee it remains strictly inside base_dir (blocks symlink escapes)."""
-    from pathlib import Path
-
     base_resolved = Path(base_dir).resolve()
     target_path = Path(target)
     candidate = (target_path if target_path.is_absolute() else (base_resolved / target_path)).resolve()

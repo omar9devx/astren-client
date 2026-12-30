@@ -1,4 +1,4 @@
-"""Tests for Obsidian Client v2.4 OptiFine-Killer out-of-the-box & ULTRA-PERF extreme tuning."""
+"""Tests for Astren Client v2.4 OptiFine-Killer out-of-the-box & ULTRA-PERF extreme tuning."""
 
 from __future__ import annotations
 
@@ -250,34 +250,25 @@ class TestOptiFineKillerUpgrades(unittest.TestCase):
 
     def test_music_mute_is_embedded_in_internal_mod_and_standalone_mod_jar(self) -> None:
         import zipfile
-        from launcher.engine import INTERNAL_MOD_ASSET, _is_internal_obsidian_mod
+        from launcher.engine import _is_internal_obsidian_mod
 
-        # 1. Core internal mod JAR carries built-in un-disableable sounds.json
-        with zipfile.ZipFile(INTERNAL_MOD_ASSET, "r") as zf:
-            names = set(zf.namelist())
-            self.assertIn("pack.mcmeta", names)
-            self.assertIn("assets/minecraft/sounds.json", names)
-            sounds = json.loads(zf.read("assets/minecraft/sounds.json").decode("utf-8"))
-            self.assertEqual(sounds["music.game"], {"replace": True, "sounds": []})
-            self.assertEqual(sounds["music.menu"], {"replace": True, "sounds": []})
-
-        # 2. Modded launch creates mods/obsidianclient-music-mute.jar and removes legacy resourcepack zip
+        # Modded launch creates mods/astrenclient-music-mute.jar and removes legacy resourcepack zip
         with tempfile.TemporaryDirectory() as td:
             gdir = Path(td)
             rp_dir = gdir / "resourcepacks"
             rp_dir.mkdir(parents=True)
-            legacy_zip = rp_dir / fps_optimizer.OBSIDIAN_MUTE_MUSIC_PACK
+            legacy_zip = rp_dir / fps_optimizer.ASTREN_MUTE_MUSIC_PACK
             legacy_zip.write_bytes(b"PK\x03\x04legacy")
             opts = gdir / "options.txt"
             opts.write_text(
-                f'soundCategory_music:1.0\nresourcePacks:["vanilla","file/{fps_optimizer.OBSIDIAN_MUTE_MUSIC_PACK}"]\n',
+                f'soundCategory_music:1.0\nresourcePacks:["vanilla","file/{fps_optimizer.ASTREN_MUTE_MUSIC_PACK}"]\n',
                 encoding="utf-8",
             )
 
             res = fps_optimizer.ensure_music_muted_lock(gdir, mc_version="26.4", loader="fabric")
             self.assertTrue(res["locked"])
             self.assertEqual(res["mode"], "mod")
-            mod_jar = gdir / "mods" / fps_optimizer.OBSIDIAN_MUTE_MUSIC_MOD
+            mod_jar = gdir / "mods" / fps_optimizer.ASTREN_MUTE_MUSIC_MOD
             self.assertTrue(mod_jar.is_file())
             self.assertFalse(legacy_zip.exists())
 
@@ -295,11 +286,11 @@ class TestOptiFineKillerUpgrades(unittest.TestCase):
 
             out_opts = opts.read_text(encoding="utf-8")
             self.assertIn("soundCategory_music:0.0", out_opts)
-            self.assertNotIn(fps_optimizer.OBSIDIAN_MUTE_MUSIC_PACK, out_opts)
+            self.assertNotIn(fps_optimizer.ASTREN_MUTE_MUSIC_PACK, out_opts)
 
         # 3. Protected from deletion/disabling in launcher mod manager
-        self.assertTrue(_is_internal_obsidian_mod(fps_optimizer.OBSIDIAN_MUTE_MUSIC_MOD))
-        self.assertTrue(_is_internal_obsidian_mod(f"{fps_optimizer.OBSIDIAN_MUTE_MUSIC_MOD}.disabled"))
+        self.assertTrue(_is_internal_obsidian_mod(fps_optimizer.ASTREN_MUTE_MUSIC_MOD))
+        self.assertTrue(_is_internal_obsidian_mod(f"{fps_optimizer.ASTREN_MUTE_MUSIC_MOD}.disabled"))
 
     def test_zero_visual_loss_engine_upgrades(self) -> None:
         # 1. JVM includes LWJGL MemoryStack & NIO buffer tuning
@@ -333,23 +324,23 @@ class TestOptiFineKillerUpgrades(unittest.TestCase):
             self.assertTrue(healed["performance"]["animate_only_visible_textures"])
             self.assertTrue(healed["performance"]["always_defer_chunk_updates_v2"])
 
-    def test_obsidian_lokey_preset_flags_and_low_end_selection(self) -> None:
+    def test_astren_lokey_preset_flags_and_low_end_selection(self) -> None:
         # Tier A: Java 25 + 4GB -> Hyper-Tuned Generational ZGC designed to beat stock ZGC
-        args_z = fps_optimizer.build_optimized_jvm_args("obsidian_lokey", 25, 2048, 4096, mc_version="26.4")
+        args_z = fps_optimizer.build_optimized_jvm_args("astren_lokey", 25, 2048, 4096, mc_version="26.4")
         self.assertIn("-XX:+UseZGC", args_z)
         self.assertIn("-XX:-ZUncommit", args_z)
         self.assertIn("-XX:ZAllocationSpikeTolerance=5", args_z)
         self.assertTrue(any(a.startswith("-XX:SoftMaxHeapSize=") for a in args_z))
         self.assertNotIn("-XX:+ZGenerational", args_z)  # Java 24+ has Generational ZGC by default
         # Also verify full ZGC power on the 256MB fast pre-launch benchmark heap
-        args_z_256 = fps_optimizer.build_optimized_jvm_args("obsidian_lokey", 25, 128, 256, mc_version="26.4")
+        args_z_256 = fps_optimizer.build_optimized_jvm_args("astren_lokey", 25, 128, 256, mc_version="26.4")
         self.assertIn("-XX:+UseZGC", args_z_256)
         self.assertIn("-XX:-ZUncommit", args_z_256)
         self.assertIn("-XX:ZAllocationSpikeTolerance=5", args_z_256)
         self.assertIn("-XX:+AlwaysPreTouch", args_z_256)
 
         # Tier B: Low-RAM 2GB (or Java 17) -> 6ms Micro-Sliced G1GC (no AlwaysPreTouch / StringDedup tax)
-        args_low = fps_optimizer.build_optimized_jvm_args("obsidian_lokey", 17, 1024, 2048, mc_version="1.20.4")
+        args_low = fps_optimizer.build_optimized_jvm_args("astren_lokey", 17, 1024, 2048, mc_version="1.20.4")
         self.assertIn("-XX:+UseG1GC", args_low)
         self.assertIn("-XX:MaxGCPauseMillis=6", args_low)
         self.assertIn("-XX:G1MixedGCCountTarget=12", args_low)
@@ -369,21 +360,21 @@ class TestOptiFineKillerUpgrades(unittest.TestCase):
             "macos": {},
         }
         plan = compute_ultra_perf_plan(potato_probe, mc_version="1.21.11", loader="fabric", java_major=21)
-        self.assertEqual(plan["jvm_preset"], "obsidian_lokey")
+        self.assertEqual(plan["jvm_preset"], "astren_lokey")
 
-    def test_obsidian_cloor_and_obsidian_lite_presets(self) -> None:
-        # obsidian_cloor on Java 25 -> Hyper-tuned Generational ZGC
-        c25 = fps_optimizer.build_optimized_jvm_args("obsidian_cloor", 25, 2048, 4096, mc_version="26.4")
+    def test_astren_cloor_and_obsidian_lite_presets(self) -> None:
+        # astren_cloor on Java 25 -> Hyper-tuned Generational ZGC
+        c25 = fps_optimizer.build_optimized_jvm_args("astren_cloor", 25, 2048, 4096, mc_version="26.4")
         self.assertIn("-XX:+UseZGC", c25)
         self.assertIn("-XX:-ZUncommit", c25)
-        self.assertIn("-XX:ZAllocationSpikeTolerance=4", c25)
+        self.assertIn("-XX:ZAllocationSpikeTolerance=5", c25)
         self.assertIn("-XX:+TieredCompilation", c25)
         self.assertIn("-XX:+AlwaysPreTouch", c25)
 
-        # obsidian_cloor on Java 17 -> 8ms universal G1GC
-        c17 = fps_optimizer.build_optimized_jvm_args("obsidian_cloor", 17, 2048, 4096, mc_version="1.20.4")
+        # astren_cloor on Java 17 -> 8ms universal G1GC
+        c17 = fps_optimizer.build_optimized_jvm_args("astren_cloor", 17, 2048, 4096, mc_version="1.20.4")
         self.assertIn("-XX:+UseG1GC", c17)
-        self.assertIn("-XX:MaxGCPauseMillis=8", c17)
+        self.assertIn("-XX:MaxGCPauseMillis=10", c17)
         self.assertIn("-XX:G1MixedGCCountTarget=10", c17)
 
         # obsidian_lite -> upgraded low-end preset (no AlwaysPreTouch, no StringDedup drag, 8ms pause target)
@@ -398,9 +389,9 @@ class TestOptiFineKillerUpgrades(unittest.TestCase):
         import shutil
         from launcher.ultra_perf import quick_pick_best_jvm_preset
 
-        # 1. Missing/broken Java must fall back cleanly to obsidian_cloor
+        # 1. Missing/broken Java must fall back cleanly to astren_cloor
         fb = quick_pick_best_jvm_preset("/nonexistent/java_bin", max_ram_mb=4096, mc_version="26.4")
-        self.assertEqual(fb["selected_preset"], "obsidian_cloor")
+        self.assertEqual(fb["selected_preset"], "astren_cloor")
         self.assertTrue(fb["fallback_used"])
 
         # 2. Live fast small-heap check on real JDK returns a valid winning preset quickly
@@ -409,7 +400,7 @@ class TestOptiFineKillerUpgrades(unittest.TestCase):
             res = quick_pick_best_jvm_preset(java_exe, max_ram_mb=4096, mc_version="1.21.11", timeout_budget_s=8.0)
             self.assertIn(
                 res["selected_preset"],
-                ("obsidian_cloor", "obsidian_lokey", "obsidian_ultra", "obsidian_mini", "zgc"),
+                ("astren_cloor", "astren_lokey", "astren_ultra", "astren_mini", "zgc"),
             )
 
 if __name__ == "__main__":

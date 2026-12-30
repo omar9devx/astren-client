@@ -1,4 +1,4 @@
-"""Safe GitHub Release checker & non-destructive self-updater for Obsidian Client."""
+"""Safe GitHub Release checker & non-destructive self-updater for Astren Client."""
 
 from __future__ import annotations
 
@@ -14,7 +14,10 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-import requests
+try:
+    import niquests as requests  # type: ignore[import-not-found]
+except ImportError:
+    import requests
 
 from . import __version__
 from .config import APP_DIR, CONFIG_PATH
@@ -22,7 +25,7 @@ from .config import APP_DIR, CONFIG_PATH
 BACKUPS_DIR = APP_DIR / "backups"
 
 GITHUB_OWNER = "omar9devx"
-GITHUB_REPO = "obsidian-client"
+GITHUB_REPO = "astren-client"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"
 
@@ -102,10 +105,10 @@ def _select_platform_asset(
 
 
 def check_for_launcher_update(timeout: float = 10.0) -> dict[str, Any]:
-    """Check GitHub Releases for a newer Obsidian Client release."""
+    """Check GitHub Releases for a newer Astren Client release."""
     headers = {
         "Accept": "application/vnd.github+json",
-        "User-Agent": f"ObsidianClient/{__version__}",
+        "User-Agent": f"AstrenClient/{__version__}",
     }
     resp = requests.get(LATEST_RELEASE_API, headers=headers, timeout=timeout)
     if resp.status_code == 404:
@@ -244,7 +247,7 @@ def verify_update_sha256(file_path: Path, expected_or_manifest: str | Path) -> d
 
 
 def _is_allowed_release_url(url: str) -> bool:
-    """Allow only official omar9devx/obsidian-client GitHub release download URLs (no path traversal)."""
+    """Allow only official omar9devx/astren-client GitHub release download URLs (no path traversal)."""
     from urllib.parse import unquote, urlparse
     u = (url or "").strip()
     parsed = urlparse(u)
@@ -297,10 +300,10 @@ def apply_launcher_update(asset_url: str, asset_name: str = "", expected_sha256:
     backup_path = backup_user_config_before_update()
     updates_dir = APP_DIR / "updates"
     updates_dir.mkdir(parents=True, exist_ok=True)
-    safe_name = Path(asset_name or "ObsidianClient-update").name
+    safe_name = Path(asset_name or "AstrenClient-update").name
     tmp_file = Path(tempfile.mkdtemp(dir=str(updates_dir))) / safe_name
 
-    with requests.get(url, stream=True, timeout=60, verify=True, headers={"User-Agent": f"ObsidianClient/{__version__}"}) as resp:
+    with requests.get(url, stream=True, timeout=60, verify=True, headers={"User-Agent": f"AstrenClient/{__version__}"}) as resp:
         resp.raise_for_status()
         final_url = getattr(resp, "url", "")
         if isinstance(final_url, str) and final_url and not _is_allowed_redirect_url(final_url):
@@ -322,7 +325,7 @@ def apply_launcher_update(asset_url: str, asset_name: str = "", expected_sha256:
         raise ValueError(f"Update SHA-256 verification failed (expected {ver.get('expected')}, got {ver.get('actual')}).")
 
     appimage_env = os.environ.get("APPIMAGE", "").strip()
-    installed_appimage = APP_DIR / "ObsidianClient.AppImage"
+    installed_appimage = APP_DIR / "AstrenClient.AppImage"
 
     if not sys.platform.startswith("win") and safe_name.lower().endswith(".appimage"):
         target = Path(appimage_env) if appimage_env and Path(appimage_env).parent.exists() else installed_appimage
@@ -368,7 +371,7 @@ def apply_launcher_update(asset_url: str, asset_name: str = "", expected_sha256:
                 "restart_required": True,
                 "target_path": str(target_exe),
                 "backup_path": str(backup_path),
-                "message": f"Portable update staged ({target_exe}). Close Obsidian Client to finish swapping automatically.",
+                "message": f"Portable update staged ({target_exe}). Close Astren Client to finish swapping automatically.",
             }
 
     if sys.platform == "darwin" and safe_name.lower().endswith(".dmg"):
@@ -381,7 +384,7 @@ def apply_launcher_update(asset_url: str, asset_name: str = "", expected_sha256:
             "restart_required": True,
             "target_path": str(final_dmg),
             "backup_path": str(backup_path),
-            "message": f"Opened macOS update disk image ({final_dmg}). Drag ObsidianClient.app to Applications to finish updating.",
+            "message": f"Opened macOS update disk image ({final_dmg}). Drag AstrenClient.app to Applications to finish updating.",
         }
 
     final_pkg = updates_dir / safe_name

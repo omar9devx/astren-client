@@ -1,4 +1,4 @@
-"""Obsidian Client ULTRA-PERF v4 — True Empirical Hardware, Storage & Live JVM GC Calibration Engine.
+"""Astren Client ULTRA-PERF (v1.0) — True Empirical Hardware, Storage & Live JVM GC Calibration Engine.
 
 Performs a 7-phase, empirically measured, self-verifying hardware & software calibration:
   1. Deep CPU Single-Thread, Multi-Thread Scaling Sweep & Sustained Thermal Throttling Probe:
@@ -196,8 +196,8 @@ def _benchmark_cpu_deep(logical_cores: int, quick: bool = False) -> dict[str, An
     single_thread_score = min(100, max(10, int(st_ops_per_ms / 55.0)))
 
     # 2. Real Thread-Scaling Sweep (1, 2, 4, ..., max_workers) to find optimal chunk builder threads
-    max_w = max(1, min(12, logical_cores))
-    sweep_counts = [1] if quick else sorted({1, 2, min(4, max_w), min(6, max_w), min(8, max_w), max_w})
+    max_w = max(1, min(16, logical_cores))
+    sweep_counts = [1] if quick else sorted({1, 2, min(4, max_w), min(6, max_w), min(8, max_w), min(12, max_w), max_w})
     if quick and max_w > 1:
         sweep_counts = [1, min(4, max_w)]
 
@@ -225,7 +225,7 @@ def _benchmark_cpu_deep(logical_cores: int, quick: bool = False) -> dict[str, An
 
     # Pick highest thread count (leaving headroom for MC main + render + audio threads) with real speedup gain
     if not quick and base_1t > 0:
-        max_safe_chunk_threads = max(1, min(8, logical_cores - 2)) if logical_cores >= 4 else max(1, logical_cores - 1)
+        max_safe_chunk_threads = min(12, logical_cores - 4) if logical_cores >= 16 else (max(1, min(8, logical_cores - 2)) if logical_cores >= 4 else max(1, logical_cores - 1))
         chosen = 1
         prev_ops = base_1t
         for w in sorted(scaling_table):
@@ -679,11 +679,11 @@ def compute_ultra_perf_plan(
     if tier == "potato" or primary_bottleneck == "ram_bound":
         jvm_preset = "extreme_fps"
     elif tier == "entry":
-        jvm_preset = "obsidian_lokey"
+        jvm_preset = "astren_lokey"
     elif java_major >= 21 and total_ram_mb >= 12288 and logical_cores >= 6 and tier in ("high", "enthusiast", "apple_silicon"):
-        jvm_preset = "zgc"
+        jvm_preset = "astren_cloor"
     else:
-        jvm_preset = "obsidian_ultra"
+        jvm_preset = "astren_ultra"
 
     # 6. Bottleneck-tuned Render/Simulation/Entity distances
     distance_table = {
@@ -838,16 +838,18 @@ def _run_live_java_gc_bench(
 
 
 def _score_gc_benchmark(metrics: dict[str, Any]) -> float:
-    """Score a GC candidate: heavily rewards low max/p99 pause stalls (1% low smoothness) + high throughput."""
+    """Score a GC candidate: rewards uncapped throughput, low p99/max pauses, and tight p95->p99 frame pacing."""
     ops = float(metrics.get("ops_per_sec") or 0.0)
+    p95 = float(metrics.get("p95_ms") or 0.0)
     p99 = float(metrics.get("p99_ms") or 50.0)
     max_pause = float(metrics.get("max_pause_ms") or 100.0)
     gc_time = float(metrics.get("gc_time_ms") or 0.0)
-    # Uncapped linear throughput (no 66k ops/s saturation ceiling) + strong penalty for frame-stuttering GC pauses
-    throughput_pts = (ops / 10000.0) * 1.5
+    throughput_pts = (ops / 10000.0) * 1.55
     pause_penalty = min(45.0, max_pause * 0.45 + p99 * 4.0)
+    jitter_ms = max(0.0, p99 - p95) if p95 > 0 else 0.0
+    jitter_bonus = max(0.0, 3.0 - jitter_ms * 1.5)
     gc_overhead_penalty = min(8.0, gc_time * 0.005)
-    return round(max(1.0, 50.0 + throughput_pts - pause_penalty - gc_overhead_penalty), 2)
+    return round(max(1.0, 50.0 + throughput_pts + jitter_bonus - pause_penalty - gc_overhead_penalty), 2)
 
 
 def calibrate_jvm_for_real_runtime(
@@ -869,11 +871,11 @@ def calibrate_jvm_for_real_runtime(
     can_use_zgc = actual_major >= 17 and is_64bit and vm_name != "OpenJ9" and max_ram_mb >= 3072
     chosen_preset = recommended_preset
     if chosen_preset == "zgc" and not can_use_zgc:
-        chosen_preset = "obsidian_ultra"
+        chosen_preset = "astren_ultra"
 
     # Candidate presets to test empirically
     candidates: list[str] = [chosen_preset]
-    for cand in ("obsidian_cloor", "obsidian_lokey", "obsidian_ultra", "obsidian_mini", "zgc", "aikar"):
+    for cand in ("astren_cloor", "astren_lokey", "astren_ultra", "astren_mini", "zgc", "aikar"):
         if cand == "zgc" and not can_use_zgc:
             continue
         if cand not in candidates:
@@ -885,8 +887,8 @@ def calibrate_jvm_for_real_runtime(
     if java_info.get("available"):
         to_test = candidates[:1] if quick else candidates
         can_run_jep330 = actual_major >= 11
-        bench_duration_ms = 250 if quick else 2400
-        bench_passes = 1 if quick else 2
+        bench_duration_ms = 250 if quick else 1800
+        bench_passes = 1 if quick else 3
         bench_heap_mb = min(1024, max(384, max_ram_mb // 4))
         retain_mb = min(96, max(24, bench_heap_mb // 8))
 
@@ -921,14 +923,18 @@ def calibrate_jvm_for_real_runtime(
                         if m:
                             pass_results.append(m)
                     if pass_results:
-                        # Average across passes for rock-solid repeatability
+                        # Median across passes eliminates single-pass OS scheduler spikes
+                        def _med(vals):
+                            s = sorted(vals)
+                            mid = len(s) // 2
+                            return s[mid] if len(s) % 2 == 1 else (s[mid - 1] + s[mid]) / 2.0
                         bench_metrics = {
-                            "ops_per_sec": round(sum(r["ops_per_sec"] for r in pass_results) / len(pass_results), 1),
-                            "p95_ms": round(sum(r["p95_ms"] for r in pass_results) / len(pass_results), 3),
-                            "p99_ms": round(sum(r["p99_ms"] for r in pass_results) / len(pass_results), 3),
-                            "max_pause_ms": round(max(r["max_pause_ms"] for r in pass_results), 3),
-                            "gc_count": int(round(sum(r["gc_count"] for r in pass_results) / len(pass_results))),
-                            "gc_time_ms": int(round(sum(r["gc_time_ms"] for r in pass_results) / len(pass_results))),
+                            "ops_per_sec": round(_med([r["ops_per_sec"] for r in pass_results]), 1),
+                            "p95_ms": round(_med([r["p95_ms"] for r in pass_results]), 3),
+                            "p99_ms": round(_med([r["p99_ms"] for r in pass_results]), 3),
+                            "max_pause_ms": round(_med([r["max_pause_ms"] for r in pass_results]), 3),
+                            "gc_count": int(round(_med([r["gc_count"] for r in pass_results]))),
+                            "gc_time_ms": int(round(_med([r["gc_time_ms"] for r in pass_results]))),
                         }
                         emp_score = _score_gc_benchmark(bench_metrics)
 
@@ -1050,6 +1056,60 @@ def _apply_measured_sodium_threads(game_dir: Path, chunk_threads: int) -> None:
         pass
 
 
+
+def snapshot_before_ultra_perf(game_dir: Path, config_mgr: Any) -> bool:
+    """Save a clean pre-ULTRA-PERF rollback snapshot of RAM, preset, and options.txt."""
+    snap_path = Path(game_dir) / "ultra_perf_backup.json"
+    if snap_path.is_file():
+        return True  # Preserve original user baseline across repeated calibrations
+    opts_path = Path(game_dir) / "options.txt"
+    opts_raw = None
+    if opts_path.is_file():
+        try:
+            opts_raw = opts_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            opts_raw = None
+    payload = {
+        "ram_mb": config_mgr.get("java.ram_mb"),
+        "min_ram_mb": config_mgr.get("java.min_ram_mb"),
+        "jvm_preset": config_mgr.get("optimization.jvm_preset"),
+        "options_txt": opts_raw,
+        "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    try:
+        snap_path.parent.mkdir(parents=True, exist_ok=True)
+        snap_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
+def restore_ultra_perf_snapshot(game_dir: Path, config_mgr: Any) -> bool:
+    """Restore the user's exact pre-ULTRA-PERF RAM, preset, and options.txt if a snapshot exists."""
+    snap_path = Path(game_dir) / "ultra_perf_backup.json"
+    if not snap_path.is_file():
+        return False
+    try:
+        data = json.loads(snap_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return False
+        updates: dict[str, Any] = {}
+        if data.get("ram_mb") is not None:
+            updates["java.ram_mb"] = data["ram_mb"]
+        if data.get("min_ram_mb") is not None:
+            updates["java.min_ram_mb"] = data["min_ram_mb"]
+        if data.get("jvm_preset"):
+            updates["optimization.jvm_preset"] = data["jvm_preset"]
+        if updates:
+            config_mgr.update_many(updates)
+        if isinstance(data.get("options_txt"), str):
+            opts_path = Path(game_dir) / "options.txt"
+            opts_path.write_text(data["options_txt"], encoding="utf-8")
+        snap_path.unlink(missing_ok=True)
+        return True
+    except Exception:
+        return False
+
 def run_ultra_perf_calibration(
     engine: Any,
     progress_cb: Callable[[str, int, str], None] | None = None,
@@ -1139,9 +1199,10 @@ def run_ultra_perf_calibration(
         _emit("Phase 4/7: Verifying local FPS mods...", 64, "Offline calibration mode")
 
     # Phase 5: Precision Config Synthesis & Auto-Healer
+    snapshot_saved = snapshot_before_ultra_perf(game_dir, engine._config)
     _emit("Phase 5/7: Applying empirically verified JVM, RAM, Sodium & options.txt...", 80, f"Preset: {plan['jvm_preset']} | Threads: {plan['chunk_builder_threads']}")
     from .engine import _has_borderless_mod
-    _use_borderless = (probe["os"] != "macos") and _has_borderless_mod(mods_dir)
+    _use_borderless = (probe["os"] == "windows") and _has_borderless_mod(mods_dir)
     engine._config.update({
         "java": {
             "min_ram_mb": plan["ram_min_mb"],
@@ -1170,7 +1231,7 @@ def run_ultra_perf_calibration(
             "extreme_options": True,
         },
     )
-    fix_fullscreen_fps_cap(game_dir, borderless=(probe["os"] != "macos"), force_uncap=True)
+    fix_fullscreen_fps_cap(game_dir, borderless=_use_borderless, force_uncap=True)
     tune_res = tune_performance_mod_configs(
         game_dir,
         overwrite=True,
@@ -1208,6 +1269,8 @@ def run_ultra_perf_calibration(
         "ok": bool(verification.get("passed", False)),
         "enabled": True,
         "calibrated_at": int(time.time()),
+        "fresh_until": int(time.time()) + int(ULTRA_PERF_FRESH_DAYS * 86400),
+        "fresh_window_days": int(ULTRA_PERF_FRESH_DAYS),
         "duration_s": duration_s,
         "tier": plan["tier"],
         "primary_bottleneck": plan["primary_bottleneck"],
@@ -1262,20 +1325,59 @@ def run_ultra_perf_calibration(
         },
     }
     engine._config.set("optimization.ultra_perf_report", report)
+    report["snapshot_saved"] = bool(snapshot_saved)
+    report["benchmark_table"] = [
+        {
+            "preset": t.get("preset"),
+            "score": t.get("score", 0),
+            "max_pause_ms": (t.get("bench") or {}).get("max_pause_ms"),
+            "p99_ms": (t.get("bench") or {}).get("p99_ms"),
+            "ops_per_sec": (t.get("bench") or {}).get("ops_per_sec"),
+            "winner": t.get("preset") == plan["jvm_preset"],
+        }
+        for t in (jvm_cal.get("tested_presets") or [])
+    ]
     _emit("ULTRA-PERF Calibration Complete!", 100, f"Winner: {plan['jvm_preset']} | Score: {plan['scores']['composite']}/100 | Verified ✓")
     return report
+
+
+ULTRA_PERF_FRESH_DAYS = 3.0
+
+
+def is_ultra_perf_fresh(
+    ultra_perf_enabled: bool,
+    ultra_perf_report: dict[str, Any] | None,
+    max_age_days: float = ULTRA_PERF_FRESH_DAYS,
+    now_ts: float | None = None,
+) -> tuple[bool, float | None]:
+    """Return (is_fresh, age_days). True when ULTRA-PERF ran <= max_age_days ago (e.g. <= 3 days)."""
+    if not ultra_perf_enabled or not isinstance(ultra_perf_report, dict):
+        return False, None
+    raw_ts = ultra_perf_report.get("calibrated_at")
+    if raw_ts is None:
+        return False, None
+    try:
+        cal_ts = float(raw_ts)
+    except (TypeError, ValueError):
+        return False, None
+    if cal_ts <= 0:
+        return False, None
+    now = float(time.time() if now_ts is None else now_ts)
+    age_s = max(0.0, now - cal_ts)
+    age_days = age_s / 86400.0
+    return (age_s <= float(max_age_days) * 86400.0), round(age_days, 2)
 
 
 def quick_pick_best_jvm_preset(
     java_exe: str,
     max_ram_mb: int = 4096,
     mc_version: str = "1.21.4",
-    fallback_preset: str = "obsidian_cloor",
+    fallback_preset: str = "astren_cloor",
     timeout_budget_s: float = 5.0,
 ) -> dict[str, Any]:
     """Ultra-fast small-heap (256MB) live GC benchmark run on game launch to pick the best preset.
 
-    Finishes in ~1.5-2.5s; if the fast probe fails or times out for any reason, safely falls back to obsidian_cloor.
+    Finishes in ~1.5-2.5s; if the fast probe fails or times out for any reason, safely falls back to astren_cloor.
     """
     started = time.perf_counter()
     try:
@@ -1289,7 +1391,7 @@ def quick_pick_best_jvm_preset(
         vm_name = str(java_info.get("vm_name") or "Unknown")
         is_64bit = bool(java_info.get("is_64bit", True))
         can_use_zgc = actual_major >= 17 and is_64bit and vm_name != "OpenJ9"
-        candidates = ["obsidian_cloor", "obsidian_lokey", "obsidian_ultra", "obsidian_mini"]
+        candidates = ["astren_cloor", "astren_lokey", "astren_ultra", "astren_mini"]
         if can_use_zgc:
             candidates.append("zgc")
 

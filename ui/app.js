@@ -1,10 +1,10 @@
 /* ==========================================================================
-   Obsidian Client v2.4 — Frontend Controller
+   Astren Client v1.0 — Frontend Controller
    ========================================================================== */
 
 const state = {
-  appName: "Obsidian Client",
-  appVersion: "2.4.0",
+  appName: "Astren Client",
+  appVersion: "1.0.0",
   instancesMeta: [],
   consoleAutoScroll: true,
   pwStep: 1,
@@ -49,7 +49,54 @@ const state = {
   launching: false,
 };
 
-const api = () => window.pywebview && window.pywebview.api;
+const _IPC_READ_CACHE = new Map();
+const _IPC_CACHE_TTL_MS = 15000;
+const _IPC_CACHEABLE_READS = new Set([
+  "get_system_info",
+  "get_rust_core_status",
+  "get_horizon_status",
+  "get_api_health",
+  "get_platform_info",
+  "get_hardware_profile",
+]);
+let _apiProxyTarget = null;
+let _apiProxyCached = null;
+const api = () => {
+  const raw = window.pywebview && window.pywebview.api;
+  if (!raw || typeof raw.get_bootstrap_state !== "function") return null;
+  if (raw === _apiProxyTarget && _apiProxyCached) return _apiProxyCached;
+  _apiProxyTarget = raw;
+  const _ProxyCtor = (typeof globalThis !== "undefined" && globalThis.Proxy) || null;
+  if (!_ProxyCtor) return raw;
+  _apiProxyCached = new _ProxyCtor(raw, {
+    get: (target, prop, receiver) => {
+      const val = Reflect.get(target, prop, receiver);
+      if (typeof val !== "function" || typeof prop !== "string") return val;
+      if (_IPC_CACHEABLE_READS.has(prop)) {
+        return (...args) => {
+          const key = args.length ? `${prop}:${JSON.stringify(args)}` : prop;
+          const now = Date.now();
+          const hit = _IPC_READ_CACHE.get(key);
+          if (hit && now - hit.ts < _IPC_CACHE_TTL_MS) return hit.promise;
+          const promise = Promise.resolve(val.apply(target, args)).catch((err) => {
+            _IPC_READ_CACHE.delete(key);
+            throw err;
+          });
+          _IPC_READ_CACHE.set(key, { ts: now, promise });
+          return promise;
+        };
+      }
+      if (/^(save|set|create|delete|remove|install|uninstall|toggle|update|launch|select|apply|import|reset)_/.test(prop)) {
+        return (...args) => {
+          _IPC_READ_CACHE.clear();
+          return val.apply(target, args);
+        };
+      }
+      return val.bind(target);
+    },
+  });
+  return _apiProxyCached;
+};
 
 function $(id) {
   return document.getElementById(id);
@@ -255,7 +302,7 @@ async function patchConfig(patch) {
 }
 
 function hexToRgb(hex) {
-  const clean = (hex || "#9161FF").replace("#", "");
+  const clean = (hex || "#C8F560").replace("#", "");
   if (clean.length !== 6) return "145, 97, 255";
   const r = parseInt(clean.slice(0, 2), 16);
   const g = parseInt(clean.slice(2, 4), 16);
@@ -267,9 +314,10 @@ function applyThemeAndI18n() {
   const cfg = state.config || {};
   const theme = cfg.theme === "light" ? "light" : "dark";
   const lang = cfg.language === "ar" ? "ar" : "en";
-  const accentKey = cfg.accent && state.accentColors[cfg.accent] ? cfg.accent : "purple";
+  const rawAccentKey = cfg.accent && state.accentColors[cfg.accent] ? cfg.accent : "amber";
+  const accentKey = rawAccentKey === "purple" ? "amber" : rawAccentKey;
   const accentEntry = state.accentColors[accentKey];
-  const accentHex = (typeof accentEntry === "string" ? accentEntry : accentEntry?.hex) || "#9161FF";
+  const accentHex = (typeof accentEntry === "string" ? accentEntry : accentEntry?.hex) || "#F59E0B";
   const autoTier = (cfg.optimization?.hardware_tier || "auto") === "auto";
   const liteUi = Boolean(cfg.optimization?.lite_ui || (autoTier && state.hardware?.lite_ui));
 
@@ -311,7 +359,7 @@ function renderAccentDots(containerId, activeKey) {
   if (!wrap) return;
   wrap.innerHTML = "";
   Object.entries(state.accentColors || {}).forEach(([key, val]) => {
-    const hex = typeof val === "string" ? val : (val?.hex || "#9161FF");
+    const hex = typeof val === "string" ? val : (val?.hex || "#C8F560");
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = `accent-dot ${key === activeKey ? "active" : ""}`;
@@ -332,6 +380,7 @@ function updateHeaderTitle() {
     play: "nav_play",
     servers: "nav_servers",
     boost: "nav_boost",
+    shifter: "nav_shifter",
     mods: "nav_mods",
     modpacks: "nav_modpacks",
     content: "nav_content",
@@ -348,6 +397,15 @@ function updateHeaderTitle() {
 
 function switchTab(tabId) {
   state.currentTab = tabId;
+  if (!_ongletState.switching) {
+    const curOnglet = _ongletState.tabs.find((x) => x.id === _ongletState.activeId);
+    if (curOnglet) {
+      curOnglet.tabId = tabId;
+      curOnglet.subType = tabId === "mods" ? "mod" : (tabId === "modpacks" ? "modpack" : "");
+      curOnglet.title = _ongletLabelFor(tabId, curOnglet.subType);
+      renderOngletsBar();
+    }
+  }
   const panelId = tabId === "mods" ? "tab-modpacks" : `tab-${tabId}`;
   document.querySelectorAll(".tab-panel").forEach((p) => {
     p.classList.toggle("active", p.id === panelId);
@@ -372,6 +430,8 @@ function switchTab(tabId) {
         }
       }).catch(() => {});
     }
+  } else if (tabId === "shifter") {
+    loadShifterStudio();
   } else if (tabId === "boost") {
     renderFpsBoostSuite();
     renderServers();
@@ -425,25 +485,28 @@ window.switchTab = switchTab;
 function getActiveInstance() {
   const list = state.config?.instances || [];
   const activeId = state.config?.selected_instance_id;
-  return list.find((i) => i.id === activeId) || list[0] || { id: "vanilla-latest", name: "Obsidian Default", mc_version: "1.21.4", loader: "fabric", source: "fabric" };
+  return list.find((i) => i.id === activeId) || list[0] || { id: "vanilla-latest", name: "Astren Default", mc_version: "1.21.4", loader: "fabric", source: "fabric" };
 }
 
 function renderPlayTab() {
   const cfg = state.config;
   if (!cfg) return;
   const inst = getActiveInstance();
-  const preset = (cfg.optimization?.jvm_preset || "obsidian_ultra").toUpperCase();
+  const _rawP = String(cfg.optimization?.jvm_preset || "astren_ultra").toLowerCase();
+  const preset = _rawP === "balanced" ? "STANDARD" : (_rawP === "low_ram" ? "LOW-RAM" : "AUTO");
 
-  $("hero-title").textContent = inst.name || "Obsidian Default";
-  $("hero-source-badge").textContent = (inst.source || "vanilla").toUpperCase();
+  $("hero-title").textContent = inst.name || "Astren Default";
+  $("hero-source-badge").textContent = (inst.source || "fabric").toUpperCase();
   $("hero-opt-badge").textContent = `${preset} OPTIMIZED`;
-  $("hero-subtitle").textContent = `${t("hero_ready_prefix", "Ready with Obsidian Boost Engine")} • ${(inst.loader || cfg.last_loader || "fabric").toUpperCase()}`;
+  $("hero-subtitle").textContent = `${t("hero_ready_prefix", "Ready with Astren Boost Engine")} • ${(inst.loader || cfg.last_loader || "fabric").toUpperCase()}`;
 
-  const mcVer = inst.mc_version || cfg.last_version || "1.21.4";
+  const mcVer = inst.mc_version || cfg.last_version || "26.4";
   const loader = inst.loader || cfg.last_loader || "fabric";
-  $("home-selected-version-pill").textContent = `MC ${mcVer}`;
+  if ($("home-active-profile-name")) $("home-active-profile-name").textContent = inst.name || "Astren Default";
+  $("home-selected-version-pill").textContent = `${mcVer}`;
   if ($("lsp-loader-label")) $("lsp-loader-label").textContent = (loader || "fabric").toUpperCase();
-  const presetLabel = String(state.config?.optimization?.jvm_preset || "obsidian_ultra").replace(/_/g, " ").toUpperCase();
+  const _rawPL = String(state.config?.optimization?.jvm_preset || "astren_ultra").toLowerCase();
+  const presetLabel = _rawPL === "balanced" ? "STANDARD" : (_rawPL === "low_ram" ? "LOW-RAM" : "AUTO");
   const ramGb = ((Number(state.config?.java?.ram_mb || 4096)) / 1024).toFixed(1);
   if ($("hud-engine-val")) $("hud-engine-val").textContent = presetLabel;
   const _hudMetaMap = Object.fromEntries((state.instancesMeta || []).map((m) => [m.id, m]));
@@ -464,7 +527,7 @@ function renderPlayTab() {
   }
   const presetSel = $("play-preset-select");
   if (presetSel) {
-    const curPreset = cfg.optimization?.jvm_preset || "obsidian_ultra";
+    const curPreset = cfg.optimization?.jvm_preset || "astren_ultra";
     if ([...presetSel.options].some((o) => o.value === curPreset)) presetSel.value = curPreset;
   }
   const fsToggle = $("play-fullscreen-toggle");
@@ -480,34 +543,46 @@ function renderPlayTab() {
     verSel.value = mcVer;
   }
 
-  // Instances select
+  // Instances select (Drawer + Bottom Professional Profile Switcher Dock)
   const instSel = $("play-instance-select");
+  const dockSel = $("dock-profile-select");
   instSel.innerHTML = "";
+  if (dockSel) dockSel.innerHTML = "";
   (cfg.instances || []).forEach((item) => {
+    const label = `${item.name} (${item.mc_version || "26.4"} • ${(item.loader || "fabric").toUpperCase()})`;
     const opt = document.createElement("option");
     opt.value = item.id;
-    opt.textContent = `${item.name} (${item.mc_version || "Latest"} • ${item.loader || "fabric"})`;
+    opt.textContent = label;
     opt.selected = item.id === inst.id;
     instSel.appendChild(opt);
+    if (dockSel) {
+      const dOpt = document.createElement("option");
+      dOpt.value = item.id;
+      dOpt.textContent = label;
+      dOpt.selected = item.id === inst.id;
+      dockSel.appendChild(dOpt);
+    }
   });
 
   // Loader select & pills
-  $("play-loader-select").value = ["vanilla", "fabric", "forge", "neoforge", "quilt"].includes(loader) ? loader : "fabric";
+  $("play-loader-select").value = ["fabric", "forge", "neoforge", "quilt"].includes(loader) ? loader : "fabric";
   document.querySelectorAll("#home-loader-pills .pill").forEach((pill) => {
     pill.classList.toggle("active", pill.dataset.loaderPill === loader);
   });
 
   // Quick-Join server select
   const srvSel = $("play-server-select");
-  const savedQuick = cfg.quick_join_server || "";
-  srvSel.innerHTML = `<option value="">${escapeHtml(t("servers_direct_menu", "Direct Main Menu"))}</option>`;
-  (cfg.servers || []).forEach((s) => {
-    const opt = document.createElement("option");
-    opt.value = s.address;
-    opt.textContent = `${s.name} (${s.address})`;
-    opt.selected = s.address === savedQuick;
-    srvSel.appendChild(opt);
-  });
+  if (srvSel) {
+    const savedQuick = cfg.quick_join_server || "";
+    srvSel.innerHTML = `<option value="">${escapeHtml(t("servers_direct_menu", "Direct Main Menu"))}</option>`;
+    (cfg.servers || []).forEach((s) => {
+      const opt = document.createElement("option");
+      opt.value = s.address;
+      opt.textContent = `${s.name} (${s.address})`;
+      opt.selected = s.address === savedQuick;
+      srvSel.appendChild(opt);
+    });
+  }
 
   // Home Quick-Play server chips (1-click instant join)
   const hqpChips = $("home-quickplay-chips");
@@ -529,19 +604,26 @@ function renderPlayTab() {
     });
   }
 
-  // Update Obsidian Control Center real game info
+  // Update Astren Control Center real game info
   const metaMap = Object.fromEntries((state.instancesMeta || []).map((m) => [m.id, m]));
   const activeMeta = metaMap[inst.id] || {};
   const activeModCount = Number(activeMeta.mod_count ?? 0);
-  if ($("cc-profile")) $("cc-profile").textContent = inst.name || "Obsidian Default";
+  if ($("cc-profile")) $("cc-profile").textContent = inst.name || "Astren Default";
   if ($("cc-version")) $("cc-version").textContent = mcVer;
   if ($("cc-loader")) $("cc-loader").textContent = (loader || "fabric").toUpperCase();
   if ($("cc-mods")) $("cc-mods").textContent = `${activeModCount} Installed`;
 
-  // Rich Profiles & Modpacks Grid
-  const grid = $("instances-grid");
-  grid.innerHTML = "";
-  (cfg.instances || []).forEach((item) => {
+  // Rich Profiles & Modpacks Grid (rendered in BOTH Profiles tab and Home config drawer)
+  const _allProfiles = cfg.instances || [];
+  if ($("profiles-count-pill")) {
+    $("profiles-count-pill").textContent = `${_allProfiles.length} ${_allProfiles.length === 1 ? "Profile" : "Profiles"}`;
+  }
+  const _profileGrids = [$("profiles-cards-grid"), $("instances-grid")].filter(Boolean);
+  _profileGrids.forEach((grid) => {
+    grid.innerHTML = "";
+  });
+  _profileGrids.forEach((grid) => {
+  _allProfiles.forEach((item) => {
     const meta = metaMap[item.id] || {};
     const modCount = Number(meta.mod_count ?? 0);
     const ramMb = Number(meta.ram_mb || cfg.java?.ram_mb || 4096);
@@ -550,7 +632,7 @@ function renderPlayTab() {
     card.className = `instance-card ${item.id === inst.id ? "active" : ""}`;
     card.innerHTML = `
       <div class="inst-top">
-        <img class="inst-icon" src="${escapeHtml(item.icon || "icons/obsidian.svg")}" alt="" onerror="this.src='icons/obsidian.svg'" />
+        <img class="inst-icon" src="${escapeHtml(item.icon || "icons/astren.svg")}" alt="" onerror="this.src='icons/astren.svg'" />
         <div class="inst-meta">
           <strong>${escapeHtml(item.name)}</strong>
           <span class="muted">${escapeHtml(item.mc_version || "Latest")} • ${escapeHtml((item.loader || "fabric").toUpperCase())}</span>
@@ -628,6 +710,7 @@ function renderPlayTab() {
     card.onclick = () => selectInstance(item.id);
     grid.appendChild(card);
   });
+  });
 }
 
 async function selectInstance(instanceId) {
@@ -641,17 +724,11 @@ async function selectInstance(instanceId) {
 }
 
 /* ==========================================================================
-   Boost & Mods Tab (Obsidian Boost Engine)
+   Boost & Mods Tab (Astren Boost Engine)
    ========================================================================== */
 function renderPlatformAndHardware() {
   const plat = state.platform || {};
   const hw = state.hardware || {};
-  const pill = $("header-platform-pill");
-  if (pill) {
-    const icon = plat.is_linux ? "🐧" : plat.is_windows ? "🪟" : "🍎";
-    const tierTag = (hw.detected_tier || "medium").toUpperCase();
-    pill.textContent = `${icon} ${plat.label || "Desktop"} • ${tierTag}`;
-  }
   const badges = $("hardware-summary-badges");
   if (badges) {
     badges.innerHTML = "";
@@ -1000,7 +1077,7 @@ function renderFeaturedServers() {
   list.forEach((srv) => {
     const card = document.createElement("div");
     card.className = "featured-server-card";
-    card.style.setProperty("--srv-accent", srv.accent || "#9161FF");
+    card.style.setProperty("--srv-accent", srv.accent || "#C8F560");
     const isSaved = savedAddrs.has(String(srv.address || "").toLowerCase());
     const isActive = activeQuick === String(srv.address || "").toLowerCase();
     const p = state.serverPings[srv.address];
@@ -1212,9 +1289,9 @@ function renderModsManagerList() {
 
     let srcBadge = `<span class="mod-origin-badge manual">📁 ${escapeHtml(t("mods_badge_manual", "Manual"))}</span>`;
     if (mod.source === "fps_suite") {
-      srcBadge = `<span class="mod-origin-badge fps">⚡ ${escapeHtml(t("mods_badge_fps", "Obsidian FPS"))}</span>`;
+      srcBadge = `<span class="mod-origin-badge fps">⚡ ${escapeHtml(t("mods_badge_fps", "Astren FPS"))}</span>`;
     } else if (mod.source === "modhub") {
-      srcBadge = `<span class="mod-origin-badge hub">🟣 ${escapeHtml(t("mods_badge_hub", "Obsidian Hub"))}</span>`;
+      srcBadge = `<span class="mod-origin-badge hub">🟣 ${escapeHtml(t("mods_badge_hub", "Astren Hub"))}</span>`;
     } else if (mod.source === "imported") {
       srcBadge = `<span class="mod-origin-badge imported">📥 ${escapeHtml(t("mods_badge_imported", "Imported"))}</span>`;
     }
@@ -1281,19 +1358,16 @@ function renderModsManagerList() {
 
 const VERSION_QUICK_PICKS = [
   { id: "26.4", label: "Next-Gen 26.4", java: 25, defaultLoader: "fabric", hint: "Java 25 • Fabric/NeoForge" },
+  { id: "1.21.11", label: "1.21 Latest", java: 21, defaultLoader: "fabric", hint: "Java 21 • Fabric/NeoForge" },
+  { id: "1.21.5", label: "Modern 1.21.5", java: 21, defaultLoader: "fabric", hint: "Java 21 • Fabric/NeoForge" },
   { id: "1.21.4", label: "Modern LTS", java: 21, defaultLoader: "fabric", hint: "Java 21 • All Loaders" },
-  { id: "1.20.1", label: "Modding Gold", java: 17, defaultLoader: "forge", hint: "Java 17 • Forge/Fabric" },
-  { id: "1.16.5", label: "Nether SMP", java: 8, defaultLoader: "fabric", hint: "Java 8 • Fabric/Forge" },
-  { id: "1.12.2", label: "Classic Modded", java: 8, defaultLoader: "forge", hint: "Java 8 • Forge" },
-  { id: "1.8.9", label: "PvP Classic", java: 8, defaultLoader: "forge", hint: "Java 8 • Forge/Vanilla" },
+  { id: "1.20.4", label: "SMP 1.20.4", java: 17, defaultLoader: "fabric", hint: "Java 17 • Fabric/NeoForge" },
+  { id: "1.20.1", label: "Modding Gold", java: 17, defaultLoader: "fabric", hint: "Java 17 • Fabric/Forge" },
 ];
 
 const ERA_LABELS = {
   nextgen: "26.x Next-Gen",
   modern: "1.20–1.21",
-  mid: "1.13–1.19",
-  classic: "1.8.9–1.12",
-  legacy: "Legacy",
 };
 
 async function loadVersions(force = false) {
@@ -1359,10 +1433,8 @@ function populateVersionSelects() {
   const activeVer = getActiveInstance().mc_version || state.config?.last_version || (source[0]?.id || "1.21.4");
 
   const groups = [
-    { key: "nextgen", label: "Next-Gen (26.1 – 26.4)" },
+    { key: "nextgen", label: "Next-Gen (26.1 – 26.4+)" },
     { key: "modern", label: "Modern (1.20 – 1.21.x)" },
-    { key: "mid", label: "Mid-Era (1.13 – 1.19.4)" },
-    { key: "classic", label: "Classic (1.8.9 – 1.12.2)" },
   ];
 
   ["play-version-select", "wizard-version-select", "pw-version"].forEach((id) => {
@@ -1407,7 +1479,7 @@ function renderVersionsList() {
   if (!list) return;
   const q = ($("version-search")?.value || "").trim().toLowerCase();
   const sort = $("version-sort")?.value || "newest";
-  const loader = $("version-loader-pick")?.value || "vanilla";
+  const loader = $("version-loader-pick")?.value || "fabric";
 
   let items = state.versions.filter((v) => {
     if (state.versionFilter !== "all" && v.type !== state.versionFilter) return false;
@@ -1433,7 +1505,7 @@ function renderVersionsList() {
       const isInstalled = state.installedVersions.includes(v.id);
       const supportedLoaders = Array.isArray(v.supported_loaders) && v.supported_loaders.length
         ? v.supported_loaders
-        : ["vanilla"];
+        : ["fabric"];
       const loaderCompatible = supportedLoaders.includes(loader);
       const recJava = v.recommended_java || 21;
       const eraLabel = ERA_LABELS[v.era] || v.era || "";
@@ -1459,15 +1531,15 @@ function renderVersionsList() {
         </div>
       `;
       row.querySelector('[data-act="use"]').onclick = async () => {
-        const targetLoader = loaderCompatible ? loader : supportedLoaders[0] || "vanilla";
+        const targetLoader = loaderCompatible ? loader : supportedLoaders[0] || "fabric";
         const inst = getActiveInstance();
         await api().update_instance(inst.id, v.id, targetLoader);
         await reloadBootstrapConfig();
-        switchTab("play");
-        showToast(`Selected MC ${v.id} (${targetLoader} • Java ${recJava})`, "success");
+        renderVersionsList();
+        showToast(`Updated "${inst.name || "Profile"}" → MC ${v.id} (${targetLoader} • Java ${recJava})`, "success");
       };
       row.querySelector('[data-act="install"]').onclick = async () => {
-        const targetLoader = loaderCompatible ? loader : supportedLoaders[0] || "vanilla";
+        const targetLoader = loaderCompatible ? loader : supportedLoaders[0] || "fabric";
         showProgress(`Installing ${v.id} (${targetLoader})...`, 10);
         try {
           await api().install_version(v.id, targetLoader);
@@ -1496,34 +1568,74 @@ function formatDownloads(n) {
   return String(v);
 }
 
+function isActiveProfileHorizon() {
+  const inst = getActiveInstance();
+  return String(inst?.loader || "").toLowerCase() === "horizon";
+}
+
+function syncExperimentalModeUI() {
+  const enabled = Boolean(state.config?.experimental_mode);
+  const hzBtn = $("pw-loader-horizon");
+  if (hzBtn) hzBtn.classList.toggle("hidden", !enabled);
+  const hzQuickBtn = $("btn-profiles-new-horizon");
+  if (hzQuickBtn) hzQuickBtn.classList.toggle("hidden", !enabled);
+  ["play-loader-select", "edit-prof-loader"].forEach((selId) => {
+    const sel = $(selId);
+    if (!sel) return;
+    const existing = sel.querySelector('option[value="horizon"]');
+    if (enabled && !existing) {
+      const opt = document.createElement("option");
+      opt.value = "horizon";
+      opt.textContent = "Horizon (Rust EXP • 26.4.1)";
+      sel.appendChild(opt);
+    } else if (!enabled && existing && sel.value !== "horizon") {
+      existing.remove();
+    }
+  });
+  if (!enabled && state.pwLoader === "horizon") {
+    state.pwLoader = "fabric";
+    document.querySelectorAll("#pw-loader-grid .pw-choice").forEach((b) => {
+      b.classList.toggle("active", b.dataset.pwLoader === "fabric");
+    });
+  }
+  const notice = $("pw-horizon-notice");
+  if (notice) notice.classList.toggle("hidden", !(enabled && state.pwLoader === "horizon"));
+}
+
 function syncModhubTargetBar() {
   const inst = getActiveInstance();
+  const isHz = isActiveProfileHorizon();
   const mc = inst.mc_version || state.config?.last_version || "1.21.4";
-  const ldr = (inst.loader || state.config?.last_loader || "fabric").toUpperCase();
+  const ldr = isHz ? "HORIZON RUST (EXP)" : (inst.loader || state.config?.last_loader || "fabric").toUpperCase();
   if ($("modhub-target-label")) {
-    $("modhub-target-label").textContent = `${inst.name || "Obsidian Default"} • MC ${mc} • ${ldr}`;
+    $("modhub-target-label").textContent = `${inst.name || "Astren Default"} • MC ${mc} • ${ldr}`;
   }
+  if ($("modpack-source-tabs")) $("modpack-source-tabs").classList.toggle("hidden", isHz);
+  if ($("horizon-mods-banner")) $("horizon-mods-banner").classList.toggle("hidden", !isHz);
 }
 
 async function searchModpacks(append = false) {
   if (!api()) return;
   syncModhubTargetBar();
+  const isHz = isActiveProfileHorizon();
+  const effectiveSource = isHz ? "horizon" : state.modpackSource;
   const grid = $("modpacks-grid");
   const banner = $("cf-key-banner");
   if (!append) {
     state.modpackOffset = 0;
-    if (grid) grid.innerHTML = `<div class="muted">Searching ${state.modpackSource === "curseforge" ? "CurseForge" : "Modrinth"}...</div>`;
+    const srcLabel = effectiveSource === "horizon" ? "Official Horizon Registry" : (effectiveSource === "curseforge" ? "CurseForge" : "Modrinth");
+    if (grid) grid.innerHTML = `<div class="muted">Searching ${srcLabel}...</div>`;
   }
 
   const query = $("modpack-search")?.value || "";
   const projectType = $("modpack-type-filter")?.value || "mod";
-  const mcVer = $("modpack-mc-filter")?.value || "";
-  const loader = $("modpack-loader-filter")?.value || "all";
+  const mcVer = isHz ? "26.4.1" : ($("modpack-mc-filter")?.value || "");
+  const loader = isHz ? "horizon" : ($("modpack-loader-filter")?.value || "all");
   const sortBy = $("modpack-sort-filter")?.value || "downloads";
   const category = state.modpackCategory || "all";
 
   try {
-    const res = await api().search_modpacks(state.modpackSource, query, mcVer, loader, state.modpackOffset, projectType, category, sortBy);
+    const res = await api().search_modpacks(effectiveSource, query, mcVer, loader, state.modpackOffset, projectType, category, sortBy);
     if (banner) banner.classList.toggle("hidden", !res.requires_key);
     const items = res.items || [];
     state.modpacks = append ? [...state.modpacks, ...items] : items;
@@ -1624,6 +1736,11 @@ function renderModpacksGrid() {
         const mc = ($("modpack-mc-filter")?.value || "").trim() || inst.mc_version || state.config?.last_version || "1.21.4";
         const ldrPick = $("modpack-loader-filter")?.value || "all";
         const ldr = ldrPick !== "all" ? ldrPick : (inst.loader || state.config?.last_loader || "fabric");
+        if (p.source === "horizon" || isActiveProfileHorizon()) {
+          showProgress(`Installing Horizon package ${p.title}...`, 20);
+          await api().install_modpack("horizon", pid, p.title, p.download_url || "", p.filename || `${pid}.hmod`, p.icon_url || "", p.project_type || "mod", "26.4.1", "horizon");
+          return;
+        }
         showProgress(`Installing ${p.title} + Dependencies...`, 20);
         await api().quick_install_modrinth_project(pid, p.title, p.project_type || "mod", mc, ldr, p.icon_url || "");
       };
@@ -1682,8 +1799,9 @@ async function confirmModConflictsBeforeInstall(slug, title, filename = "") {
       <div class="muted mono" style="font-size:11px">${escapeHtml(c.filename)}</div>
       <div class="muted" style="font-size:12px">${escapeHtml(isAr ? (c.reason_ar || c.reason_en) : (c.reason_en || c.reason_ar))}</div>
     `;
-    listEl.appendChild(item);
+    frag.appendChild(item);
   });
+  listEl.replaceChildren(frag);
   warnings.forEach((w) => {
     const item = document.createElement("div");
     item.className = "conflict-item";
@@ -1979,8 +2097,12 @@ function renderSkinsTab() {
 
   if (active) {
     const uri = active.data_uri || active.data_url || "";
-    drawSkinFull($("skin-preview-canvas"), uri, active.model, state.studioSkinYaw);
-    drawSkinFull($("home-skin-canvas"), uri, active.model, state.homeSkinYaw);
+    if (state.activeTab === "skins") {
+      drawSkinFull($("skin-preview-canvas"), uri, active.model, state.studioSkinYaw);
+    }
+    if (!state.gameRunning) {
+      drawSkinFull($("home-skin-canvas"), uri, active.model, state.homeSkinYaw);
+    }
     drawSkinHead($("topbar-skin-head"), uri);
     document.querySelectorAll("#skin-model-seg .seg-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.skinModel === (active.model || "classic"));
@@ -2142,6 +2264,7 @@ function renderAccounts() {
       ? t("mode_official", "Official")
       : t("mode_cracked", "Offline / Cracked")
     : t("mode_cracked", "Offline / Cracked");
+  if ($("proto-acc-initial")) $("proto-acc-initial").textContent = ((active?.username || "A").trim()[0] || "A").toUpperCase();
   $("stage-player-name").textContent = active ? active.username : t("no_account", "No account");
   $("stat-mode").textContent = active?.type === "official" ? "Online" : "Offline";
   const dot = $("topbar-status-dot");
@@ -2222,7 +2345,8 @@ function syncJavaAndSettingsUI() {
   if ($("java-mode-select")) $("java-mode-select").value = cfg.java?.mode || "auto";
   if ($("manual-java-path")) $("manual-java-path").value = cfg.java?.manual_path || "";
   if ($("jvm-args-input")) $("jvm-args-input").value = cfg.java?.jvm_args || "";
-  if ($("opt-jvm-preset")) $("opt-jvm-preset").value = cfg.optimization?.jvm_preset || "obsidian_ultra";
+  const _normPreset = ["astren_ultra", "obsidian_ultra", "balanced", "low_ram"].includes(cfg.optimization?.jvm_preset) ? (cfg.optimization.jvm_preset === "obsidian_ultra" ? "astren_ultra" : cfg.optimization.jvm_preset) : "astren_ultra";
+  if ($("opt-jvm-preset")) $("opt-jvm-preset").value = _normPreset;
   if ($("opt-parallel-input")) $("opt-parallel-input").value = String(cfg.optimization?.parallel_downloads || 12);
   if ($("opt-priority")) $("opt-priority").checked = (cfg.optimization?.process_priority || "high") === "high";
   if ($("opt-autotune")) $("opt-autotune").checked = Boolean(cfg.optimization?.auto_tune_options);
@@ -2243,6 +2367,8 @@ function syncJavaAndSettingsUI() {
   if ($("cfg-fullscreen")) $("cfg-fullscreen").checked = Boolean(cfg.game?.fullscreen);
   if ($("cfg-borderless-fullscreen")) $("cfg-borderless-fullscreen").checked = Boolean(cfg.game?.borderless_fullscreen);
   if ($("cfg-hide-on-start")) $("cfg-hide-on-start").checked = Boolean(cfg.game?.close_launcher_on_start);
+  if ($("cfg-experimental-mode")) $("cfg-experimental-mode").checked = Boolean(cfg.experimental_mode);
+  syncExperimentalModeUI();
   if ($("cfg-offline-skin-pack")) $("cfg-offline-skin-pack").checked = Boolean(cfg.skins?.apply_offline_pack);
 
   renderQuickJavaPills();
@@ -2400,10 +2526,10 @@ const PALETTE_HANDLERS = {
   import_jar: () => $("btn-modhub-import-jar")?.click(),
   open_mods: () => api()?.open_folder("mods"),
   open_instance: () => api()?.open_folder("instance"),
-  fps_boost: () => $("btn-hero-hyperdrive")?.click(),
+  fps_boost: () => $("btn-ultra-perf")?.click(),
   auto_ram: () => $("btn-play-auto-ram")?.click(),
   modpacks: () => switchTab("modpacks"),
-  servers: () => switchTab("servers"),
+  servers: () => switchTab("boost"),
   preflight: () => openPreflightModal(),
   update: () => switchTab("update"),
   import_profile: () => $("btn-import-profile")?.click(),
@@ -2478,7 +2604,7 @@ async function triggerLaunch() {
 
   $("launch-dock")?.classList.add("launching");
   setLauncherStatus("launching", `Launching ${mcVer}...`);
-  showProgress(`Launching Obsidian Client (${mcVer} • ${loader})...`, 12);
+  showProgress(`Launching Astren Client (${mcVer} • ${loader})...`, 12);
   try {
     await api().launch_game(mcVer, loader, server);
   } catch (err) {
@@ -2508,6 +2634,10 @@ async function runTurboOptimize() {
 window.__onBackendEvent = (eventName, payload = {}) => {
   if (eventName === "log") {
     appendConsole(payload.message || "", payload.level || "info");
+  } else if (eventName === "logs_batch") {
+    if (Array.isArray(payload)) {
+      for (const entry of payload) appendConsole(entry.message || "", entry.level || "info", entry.timestamp);
+    }
   } else if (eventName === "downloads_update") {
     if (payload && typeof payload === "object") {
       state.downloadsState = payload;
@@ -2631,32 +2761,18 @@ window.__onBackendEvent = (eventName, payload = {}) => {
    ========================================================================== */
 function wireEvents() {
   // v4.0 Quick Header Controls & Smart Crash Doctor
-  $("btn-quick-lang").onclick = async () => {
+  if ($("btn-quick-lang")) $("btn-quick-lang").onclick = async () => {
     const next = state.config?.language === "ar" ? "en" : "ar";
     await saveConfigValue("language", next);
     applyThemeAndI18n();
   };
-  $("btn-quick-theme").onclick = async () => {
+  if ($("btn-quick-theme")) $("btn-quick-theme").onclick = async () => {
     const next = state.config?.theme === "dark" ? "light" : "dark";
     await saveConfigValue("theme", next);
     applyThemeAndI18n();
   };
-  $("btn-crash-dismiss").onclick = () => $("crash-banner")?.classList.add("hidden");
-  if ($("btn-hero-hyperdrive")) {
-    $("btn-hero-hyperdrive").onclick = async () => {
-      if (!api()) return;
-      try {
-        const res = await api().apply_hyperdrive_turbo();
-        state.config = res.config || state.config;
-        syncJavaAndSettingsUI();
-        renderPlayTab();
-        showToast(`⚡ FPS Boost active! (${res.recommended_mb} MB RAM, freed ${res.freed_mb} MB)`, "success");
-      } catch (err) {
-        showToast(err.message || String(err), "error");
-      }
-    };
-  }
-  $("btn-crash-action").onclick = async () => {
+  if ($("btn-crash-dismiss")) $("btn-crash-dismiss").onclick = () => $("crash-banner")?.classList.add("hidden");
+  if ($("btn-crash-action")) $("btn-crash-action").onclick = async () => {
     $("crash-banner")?.classList.add("hidden");
     const act = state.activeCrashAction;
     if (act === "auto_ram") {
@@ -2668,11 +2784,23 @@ function wireEvents() {
     } else if (act === "fix_vulkan_x11") {
       await saveConfigValue("optimization.linux_display_backend", "x11");
       syncJavaAndSettingsUI();
-      showToast("Applied X11 / XWayland Vulkan Fix! Click Launch Obsidian.", "success");
+      showToast("Applied X11 / XWayland Vulkan Fix! Click Launch Astren.", "success");
     } else if (act === "reset_jvm") {
-      await saveConfigValue("optimization.jvm_preset", "obsidian_ultra");
+      await saveConfigValue("optimization.jvm_preset", "astren_ultra");
       syncJavaAndSettingsUI();
-      showToast("JVM Preset reset to Obsidian Ultra FPS.", "success");
+      showToast("JVM Preset reset to Astren Ultra FPS.", "success");
+    } else if (act === "heal_dynamic_fps") {
+      try {
+        const res = await api().heal_dynamic_fps_config();
+        showToast(
+          res && res.migrated
+            ? "Dynamic FPS config repaired (HIDDEN → INVISIBLE). Press Launch again."
+            : "Dynamic FPS config is already up to date.",
+          "success"
+        );
+      } catch (err) {
+        showToast(err.message || String(err), "error");
+      }
     } else if (act === "open_boost") {
       switchTab("boost");
     } else if (act === "open_accounts") {
@@ -2681,23 +2809,23 @@ function wireEvents() {
       switchTab("console");
     }
   };
-  $("btn-home-flip-skin").onclick = () => {
+  if ($("btn-home-flip-skin")) $("btn-home-flip-skin").onclick = () => {
     state.homeSkinYaw += Math.PI;
     renderSkinsTab();
   };
   wireSkinDragRotation("home-skin-canvas", "homeSkinYaw");
   wireSkinDragRotation("skin-preview-canvas", "studioSkinYaw");
-  $("btn-close-edit-profile").onclick = closeEditProfileModal;
-  $("profile-edit-modal").onclick = (e) => {
+  if ($("btn-close-edit-profile")) $("btn-close-edit-profile").onclick = closeEditProfileModal;
+  if ($("profile-edit-modal")) $("profile-edit-modal").onclick = (e) => {
     if (e.target.id === "profile-edit-modal") closeEditProfileModal();
   };
-  $("btn-save-edit-profile").onclick = async () => {
+  if ($("btn-save-edit-profile")) $("btn-save-edit-profile").onclick = async () => {
     if (!state.editProfileId) return;
     try {
       await api().update_instance(
         state.editProfileId,
         ($("edit-prof-version").value || "").trim(),
-        $("edit-prof-loader").value || "vanilla"
+        $("edit-prof-loader").value || "fabric"
       );
       closeEditProfileModal();
       await reloadBootstrapConfig();
@@ -2706,8 +2834,8 @@ function wireEvents() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-boost-auto-ram").onclick = () => $("btn-auto-ram")?.click();
-  $("btn-backup-profile").onclick = async () => {
+  if ($("btn-boost-auto-ram")) $("btn-boost-auto-ram").onclick = () => $("btn-auto-ram")?.click();
+  if ($("btn-backup-profile")) $("btn-backup-profile").onclick = async () => {
     try {
       const res = await api().backup_instance();
       showToast(`Backup saved: ${res.filename} (${res.files} files, ${res.size_kb} KB)`, "success");
@@ -2716,7 +2844,7 @@ function wireEvents() {
     }
   };
   if ($("btn-ping-all-servers")) {
-    $("btn-ping-all-servers").onclick = async () => {
+    if ($("btn-ping-all-servers")) $("btn-ping-all-servers").onclick = async () => {
       showToast(t("servers_ping_all", "Ping All Servers") + "...", "info");
       try {
         state.serverPings = await api().ping_all_servers();
@@ -2752,8 +2880,8 @@ function wireEvents() {
         showToast(err.message || String(err), "error");
       }
     };
-    $("btn-srv-direct-connect").onclick = doDirectConnect;
-    $("srv-direct-ip-input").onkeydown = (e) => { if (e.key === "Enter") doDirectConnect(); };
+    if ($("btn-srv-direct-connect")) $("btn-srv-direct-connect").onclick = doDirectConnect;
+    if ($("srv-direct-ip-input")) $("srv-direct-ip-input").onkeydown = (e) => { if (e.key === "Enter") doDirectConnect(); };
   }
   document.querySelectorAll("#modhub-quick-pills .pill").forEach((pill) => {
     pill.onclick = () => {
@@ -2764,7 +2892,7 @@ function wireEvents() {
     };
   });
   if ($("featured-servers-search")) {
-    $("featured-servers-search").oninput = debounce(renderFeaturedServers, 100);
+    if ($("featured-servers-search")) $("featured-servers-search").oninput = debounce(renderFeaturedServers, 100);
   }
   document.querySelectorAll("#servers-category-pills .pill").forEach((pill) => {
     pill.onclick = () => {
@@ -2775,7 +2903,7 @@ function wireEvents() {
       renderFeaturedServers();
     };
   });
-  $("btn-ping-servers").onclick = async () => {
+  if ($("btn-ping-servers")) $("btn-ping-servers").onclick = async () => {
     showToast("Pinging servers...", "info");
     try {
       state.serverPings = await api().ping_servers();
@@ -2784,8 +2912,8 @@ function wireEvents() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("mods-search-input").oninput = debounce(renderModsManagerList, 120);
-  $("skin-cape-select").onchange = async (e) => {
+  if ($("mods-search-input")) $("mods-search-input").oninput = debounce(renderModsManagerList, 120);
+  if ($("skin-cape-select")) $("skin-cape-select").onchange = async (e) => {
     try {
       await api().set_official_cape(e.target.value);
       showToast(e.target.value ? "Official cape updated!" : "Official cape hidden.", "success");
@@ -2793,13 +2921,13 @@ function wireEvents() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-cancel-ms-login").onclick = async () => {
+  if ($("btn-cancel-ms-login")) $("btn-cancel-ms-login").onclick = async () => {
     await api().cancel_microsoft_login();
     $("ms-device-box")?.classList.add("hidden");
     $("ms-manual-wrap")?.classList.add("hidden");
     showToast("Microsoft sign-in cancelled.", "info");
   };
-  $("console-search").oninput = debounce(renderConsoleBox, 120);
+  if ($("console-search")) $("console-search").oninput = debounce(renderConsoleBox, 120);
   document.querySelectorAll("#console-level-pills .pill").forEach((p) => {
     p.onclick = () => {
       state.consoleLevelFilter = p.dataset.logLevel || "all";
@@ -2807,7 +2935,7 @@ function wireEvents() {
       renderConsoleBox();
     };
   });
-  $("btn-export-diagnostics").onclick = async () => {
+  if ($("btn-export-diagnostics")) $("btn-export-diagnostics").onclick = async () => {
     try {
       const result = await api().export_diagnostics();
       const copied = await copyTextToClipboard(result.path);
@@ -2815,7 +2943,7 @@ function wireEvents() {
       try { await api().open_folder("diagnostics"); } catch (_) { /* ZIP was already saved. */ }
     } catch (err) { showToast(`Could not export diagnostics: ${err.message || err}`, "error"); }
   };
-  $("btn-copy-console").onclick = async () => {
+  if ($("btn-copy-console")) $("btn-copy-console").onclick = async () => {
     const text = state.consoleLogs.map((l) => l.text).join("\n");
     const ok = await copyTextToClipboard(text);
     showToast(ok ? "Console logs copied to clipboard!" : "Could not access clipboard — select text manually.", ok ? "success" : "warn");
@@ -2826,24 +2954,19 @@ function wireEvents() {
     btn.onclick = () => switchTab(btn.dataset.tab);
   });
 
-  // Social
-  $("btn-discord-server").onclick = () => api()?.open_discord();
-  $("btn-youtube-channel").onclick = () => api()?.open_youtube();
-
   // Command Palette & Shortcuts
-  $("btn-open-palette").onclick = openPalette;
-  if ($("btn-preflight-check")) $("btn-preflight-check").onclick = openPreflightModal;
+  if ($("btn-open-palette")) $("btn-open-palette").onclick = openPalette;
   if ($("btn-close-preflight")) $("btn-close-preflight").onclick = () => $("preflight-modal")?.classList.add("hidden");
   if ($("preflight-modal")) $("preflight-modal").onclick = (e) => { if (e.target.id === "preflight-modal") $("preflight-modal").classList.add("hidden"); };
   if ($("btn-preflight-recheck")) $("btn-preflight-recheck").onclick = openPreflightModal;
   if ($("btn-preflight-hyperdrive")) {
-    $("btn-preflight-hyperdrive").onclick = async () => {
+    if ($("btn-preflight-hyperdrive")) $("btn-preflight-hyperdrive").onclick = async () => {
       $("preflight-modal")?.classList.add("hidden");
-      $("btn-hero-hyperdrive")?.click();
+      $("btn-ultra-perf")?.click();
     };
   }
   if ($("btn-import-profile")) {
-    $("btn-import-profile").onclick = async () => {
+    if ($("btn-import-profile")) $("btn-import-profile").onclick = async () => {
       if (!api()) return;
       try {
         const res = await api().pick_and_import_profile();
@@ -2856,8 +2979,8 @@ function wireEvents() {
       }
     };
   }
-  $("btn-close-palette").onclick = closePalette;
-  $("palette-overlay").onclick = (e) => {
+  if ($("btn-close-palette")) $("btn-close-palette").onclick = closePalette;
+  if ($("palette-overlay")) $("palette-overlay").onclick = (e) => {
     if (e.target.id === "palette-overlay") closePalette();
   };
   document.addEventListener("keydown", (e) => {
@@ -2883,7 +3006,7 @@ function wireEvents() {
     }
   });
 
-  $("btn-hide-progress").onclick = async () => {
+  if ($("btn-hide-progress")) $("btn-hide-progress").onclick = async () => {
     const activeCount = state.downloadsState?.active_count || 0;
     if (activeCount > 0 || state.activeDownloadId) {
       try {
@@ -2895,10 +3018,10 @@ function wireEvents() {
     hideProgress();
   };
   if ($("btn-open-downloads-bar")) {
-    $("btn-open-downloads-bar").onclick = () => switchTab("downloads");
+    if ($("btn-open-downloads-bar")) $("btn-open-downloads-bar").onclick = () => switchTab("downloads");
   }
   if ($("btn-cancel-all-downloads")) {
-    $("btn-cancel-all-downloads").onclick = async () => {
+    if ($("btn-cancel-all-downloads")) $("btn-cancel-all-downloads").onclick = async () => {
       try {
         await api().cancel_all_downloads();
         hideProgress();
@@ -2909,7 +3032,7 @@ function wireEvents() {
     };
   }
   if ($("btn-clear-finished-downloads")) {
-    $("btn-clear-finished-downloads").onclick = async () => {
+    if ($("btn-clear-finished-downloads")) $("btn-clear-finished-downloads").onclick = async () => {
       try {
         await api().clear_finished_downloads();
         state.downloadsState = await api().get_downloads_state();
@@ -2920,7 +3043,7 @@ function wireEvents() {
     };
   }
   if ($("downloads-workers-select")) {
-    $("downloads-workers-select").onchange = async (e) => {
+    if ($("downloads-workers-select")) $("downloads-workers-select").onchange = async (e) => {
       try {
         const res = await api().set_parallel_downloads(Number(e.target.value) || 8);
         if (res?.state) state.downloadsState = res.state;
@@ -2933,18 +3056,33 @@ function wireEvents() {
   }
 
   // Play Controls
-  $("play-instance-select").onchange = (e) => selectInstance(e.target.value);
-  $("play-version-select").onchange = async (e) => {
+  if ($("play-instance-select")) $("play-instance-select").onchange = (e) => selectInstance(e.target.value);
+  if ($("dock-profile-select")) {
+    if ($("dock-profile-select")) $("dock-profile-select").onchange = (e) => selectInstance(e.target.value);
+  }
+  if ($("btn-dock-new-profile")) {
+    if ($("btn-dock-new-profile")) $("btn-dock-new-profile").onclick = () => openProfileWizard();
+  }
+  if ($("btn-profiles-new")) {
+    if ($("btn-profiles-new")) $("btn-profiles-new").onclick = () => openProfileWizard();
+  }
+  if ($("btn-profiles-new-horizon")) {
+    if ($("btn-profiles-new-horizon")) $("btn-profiles-new-horizon").onclick = () => openProfileWizard("horizon");
+  }
+  if ($("btn-profiles-import")) {
+    if ($("btn-profiles-import")) $("btn-profiles-import").onclick = () => $("btn-import-profile")?.click();
+  }
+  if ($("play-version-select")) $("play-version-select").onchange = async (e) => {
     const inst = getActiveInstance();
     await api().update_instance(inst.id, e.target.value, $("play-loader-select").value);
     await reloadBootstrapConfig();
   };
-  $("play-loader-select").onchange = async (e) => {
+  if ($("play-loader-select")) $("play-loader-select").onchange = async (e) => {
     const inst = getActiveInstance();
     await api().update_instance(inst.id, $("play-version-select").value, e.target.value);
     await reloadBootstrapConfig();
   };
-  $("play-server-select").onchange = async (e) => {
+  if ($("play-server-select")) $("play-server-select").onchange = async (e) => {
     await saveConfigValue("quick_join_server", e.target.value);
     renderServers();
   };
@@ -2957,18 +3095,18 @@ function wireEvents() {
       await reloadBootstrapConfig();
     };
   });
-  $("btn-install-loader").onclick = async () => {
+  if ($("btn-install-loader")) $("btn-install-loader").onclick = async () => {
     const mcVer = $("play-version-select").value || "1.21.4";
     const loader = $("play-loader-select").value || "fabric";
     showProgress(`Installing ${loader} for ${mcVer}...`, 10);
     await api().install_version(mcVer, loader);
   };
-  $("btn-play").onclick = triggerLaunch;
-  $("btn-kill").onclick = async () => {
+  if ($("btn-play")) $("btn-play").onclick = triggerLaunch;
+  if ($("btn-kill")) $("btn-kill").onclick = async () => {
     await api().kill_game();
     showToast("Game process stopped.", "info");
   };
-  $("btn-open-inst-folder").onclick = () => api()?.open_folder("instance");
+  if ($("btn-open-inst-folder")) $("btn-open-inst-folder").onclick = () => api()?.open_folder("instance");
   const doHomeQuickJoin = async () => {
     const ip = ($("home-quick-ip")?.value || "").trim();
     if (!ip) {
@@ -2990,7 +3128,7 @@ function wireEvents() {
   };
   if ($("btn-home-quick-join")) $("btn-home-quick-join").onclick = doHomeQuickJoin;
   if ($("home-quick-ip")) {
-    $("home-quick-ip").onkeydown = (e) => { if (e.key === "Enter") doHomeQuickJoin(); };
+    if ($("home-quick-ip")) $("home-quick-ip").onkeydown = (e) => { if (e.key === "Enter") doHomeQuickJoin(); };
   }
   document.querySelectorAll("[data-playstyle-pack]").forEach((card) => {
     card.onclick = async () => {
@@ -3008,16 +3146,16 @@ function wireEvents() {
     };
   });
   if ($("btn-hero-mods")) {
-    $("btn-hero-mods").onclick = () => switchTab("mods");
+    if ($("btn-hero-mods")) $("btn-hero-mods").onclick = () => switchTab("mods");
   }
   if ($("btn-open-mods-folder")) {
-    $("btn-open-mods-folder").onclick = () => api()?.open_folder("mods");
+    if ($("btn-open-mods-folder")) $("btn-open-mods-folder").onclick = () => api()?.open_folder("mods");
   }
   if ($("btn-modhub-open-mods")) {
-    $("btn-modhub-open-mods").onclick = () => api()?.open_folder("mods");
+    if ($("btn-modhub-open-mods")) $("btn-modhub-open-mods").onclick = () => api()?.open_folder("mods");
   }
   if ($("btn-modhub-import-jar")) {
-    $("btn-modhub-import-jar").onclick = async () => {
+    if ($("btn-modhub-import-jar")) $("btn-modhub-import-jar").onclick = async () => {
       try {
         const res = await api().pick_and_import_mod();
         if (res?.cancelled) return;
@@ -3029,7 +3167,7 @@ function wireEvents() {
     };
   }
   if ($("play-ram-select")) {
-    $("play-ram-select").onchange = async (e) => {
+    if ($("play-ram-select")) $("play-ram-select").onchange = async (e) => {
       const mb = Number(e.target.value) || 4096;
       await saveConfigValue("java.ram_mb", mb);
       renderPlayTab();
@@ -3037,7 +3175,7 @@ function wireEvents() {
     };
   }
   if ($("btn-play-auto-ram")) {
-    $("btn-play-auto-ram").onclick = async () => {
+    if ($("btn-play-auto-ram")) $("btn-play-auto-ram").onclick = async () => {
       try {
         const res = await api().auto_tune_ram();
         await reloadBootstrapConfig();
@@ -3049,30 +3187,30 @@ function wireEvents() {
     };
   }
   if ($("play-preset-select")) {
-    $("play-preset-select").onchange = async (e) => {
+    if ($("play-preset-select")) $("play-preset-select").onchange = async (e) => {
       await saveConfigValue("optimization.jvm_preset", e.target.value);
       renderPlayTab();
       showToast(`Performance mode switched to ${e.target.value.replace(/_/g, " ").toUpperCase()}.`, "success");
     };
   }
   if ($("play-fullscreen-toggle")) {
-    $("play-fullscreen-toggle").onchange = async (e) => {
+    if ($("play-fullscreen-toggle")) $("play-fullscreen-toggle").onchange = async (e) => {
       await saveConfigValue("game.fullscreen", Boolean(e.target.checked));
       showToast(e.target.checked ? "Fullscreen launch enabled." : "Windowed launch enabled.", "info");
     };
   }
   if ($("modpack-mc-filter")) {
-    $("modpack-mc-filter").onkeydown = (e) => {
+    if ($("modpack-mc-filter")) $("modpack-mc-filter").onkeydown = (e) => {
       if (e.key === "Enter") {
         state.modpackOffset = 0;
         searchModpacks(false);
       }
     };
   }
-  $("btn-create-profile").onclick = async () => {
+  if ($("btn-create-profile")) $("btn-create-profile").onclick = async () => {
     const name = ($("new-profile-name").value || "").trim();
     try {
-      await api().create_instance(name, $("play-version-select").value || "1.21.4", $("play-loader-select").value || "fabric");
+      await api().create_instance(name, $("play-version-select").value || "26.4", $("play-loader-select").value || "fabric");
       $("new-profile-name").value = "";
       await reloadBootstrapConfig();
       showToast(`Created profile: ${name}`, "success");
@@ -3082,19 +3220,19 @@ function wireEvents() {
   };
 
   // Boost & Mods Tab (Adaptive Hardware Tiers + Linux Boost)
-  $("btn-tier-auto").onclick = () => applyHardwareTier("auto");
-  $("btn-tier-low").onclick = () => applyHardwareTier("low");
-  $("btn-tier-medium").onclick = () => applyHardwareTier("medium");
-  $("btn-tier-high").onclick = () => applyHardwareTier("high");
-  $("opt-lite-ui").onchange = async (e) => {
+  if ($("btn-tier-auto")) $("btn-tier-auto").onclick = () => applyHardwareTier("auto");
+  if ($("btn-tier-low")) $("btn-tier-low").onclick = () => applyHardwareTier("low");
+  if ($("btn-tier-medium")) $("btn-tier-medium").onclick = () => applyHardwareTier("medium");
+  if ($("btn-tier-high")) $("btn-tier-high").onclick = () => applyHardwareTier("high");
+  if ($("opt-lite-ui")) $("opt-lite-ui").onchange = async (e) => {
     await saveConfigValue("optimization.lite_ui", e.target.checked);
     applyThemeAndI18n();
   };
-  $("opt-linux-gamemode").onchange = (e) => saveConfigValue("optimization.linux_gamemode", e.target.checked);
-  $("opt-linux-mangohud").onchange = (e) => saveConfigValue("optimization.linux_mangohud", e.target.checked);
-  $("opt-linux-dgpu").onchange = (e) => saveConfigValue("optimization.linux_discrete_gpu", e.target.checked);
+  if ($("opt-linux-gamemode")) $("opt-linux-gamemode").onchange = (e) => saveConfigValue("optimization.linux_gamemode", e.target.checked);
+  if ($("opt-linux-mangohud")) $("opt-linux-mangohud").onchange = (e) => saveConfigValue("optimization.linux_mangohud", e.target.checked);
+  if ($("opt-linux-dgpu")) $("opt-linux-dgpu").onchange = (e) => saveConfigValue("optimization.linux_discrete_gpu", e.target.checked);
   if ($("opt-linux-display")) $("opt-linux-display").onchange = (e) => saveConfigValue("optimization.linux_display_backend", e.target.value);
-  $("btn-auto-ram").onclick = async () => {
+  if ($("btn-auto-ram")) $("btn-auto-ram").onclick = async () => {
     try {
       const res = await api().auto_tune_ram();
       state.config = res.config;
@@ -3105,26 +3243,28 @@ function wireEvents() {
     }
   };
 
-  $("btn-install-fps-suite").onclick = async () => {
+  if ($("btn-install-fps-suite")) $("btn-install-fps-suite").onclick = async () => {
     const inst = getActiveInstance();
     showProgress("Installing 1-Click FPS Boost Suite...", 8);
     await api().install_fps_boost_suite(inst.mc_version || "1.21.4", inst.loader || "fabric");
   };
-  $("btn-boost-clean-cache").onclick = runTurboOptimize;
-  $("btn-turbo-optimize").onclick = runTurboOptimize;
-  $("btn-apply-pro-options").onclick = async () => {
+  if ($("btn-boost-clean-cache")) $("btn-boost-clean-cache").onclick = runTurboOptimize;
+  if ($("btn-turbo-optimize")) $("btn-turbo-optimize").onclick = runTurboOptimize;
+  if ($("btn-apply-pro-options")) $("btn-apply-pro-options").onclick = async () => {
     const res = await api().optimize_game_options_now(false);
     showToast(`Applied Pro FPS options (${res.keys || 0} tuned, backup saved).`, "success");
   };
-  $("btn-apply-extreme-options").onclick = async () => {
+  if ($("btn-apply-extreme-options")) $("btn-apply-extreme-options").onclick = async () => {
     const res = await api().optimize_game_options_now(true);
     showToast(`Applied Extreme Potato-PC options (${res.keys || 0} tuned).`, "success");
   };
-  $("btn-add-server").onclick = async () => {
+  if ($("btn-add-server")) $("btn-add-server").onclick = async () => {
     try {
-      await api().add_server($("srv-name-input").value, $("srv-addr-input").value, "Custom");
-      $("srv-name-input").value = "";
-      $("srv-addr-input").value = "";
+      const nameEl = $("srv-name-input");
+      const addrEl = $("srv-addr-input");
+      await api().add_server(nameEl?.value || "", addrEl?.value || "", "Custom");
+      if (nameEl) nameEl.value = "";
+      if (addrEl) addrEl.value = "";
       await reloadBootstrapConfig();
       renderServers();
       showToast("Server added.", "success");
@@ -3132,7 +3272,7 @@ function wireEvents() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-refresh-mods").onclick = refreshInstanceMods;
+  if ($("btn-refresh-mods")) $("btn-refresh-mods").onclick = refreshInstanceMods;
   document.querySelectorAll("#mods-filter-pills .pill").forEach((pill) => {
     pill.onclick = () => {
       state.modsFilter = pill.dataset.modFilter || "all";
@@ -3141,7 +3281,7 @@ function wireEvents() {
     };
   });
   if ($("btn-enable-all-mods")) {
-    $("btn-enable-all-mods").onclick = async () => {
+    if ($("btn-enable-all-mods")) $("btn-enable-all-mods").onclick = async () => {
       const res = await api().set_all_instance_mods_enabled(true);
       if (Array.isArray(res)) state.instanceMods = res;
       renderModsManagerList();
@@ -3149,7 +3289,7 @@ function wireEvents() {
     };
   }
   if ($("btn-disable-all-mods")) {
-    $("btn-disable-all-mods").onclick = async () => {
+    if ($("btn-disable-all-mods")) $("btn-disable-all-mods").onclick = async () => {
       const res = await api().set_all_instance_mods_enabled(false);
       if (Array.isArray(res)) state.instanceMods = res;
       renderModsManagerList();
@@ -3157,7 +3297,7 @@ function wireEvents() {
     };
   }
   if ($("btn-check-mod-updates")) {
-    $("btn-check-mod-updates").onclick = async () => {
+    if ($("btn-check-mod-updates")) $("btn-check-mod-updates").onclick = async () => {
       showToast("Checking Modrinth for mod updates...", "info");
       try {
         const res = await api().check_mod_updates();
@@ -3171,12 +3311,12 @@ function wireEvents() {
       }
     };
   }
-  $("btn-open-mods-dir").onclick = () => api()?.open_folder("mods");
+  if ($("btn-open-mods-dir")) $("btn-open-mods-dir").onclick = () => api()?.open_folder("mods");
 
   // Versions Tab
-  $("btn-refresh-mojang").onclick = () => loadVersions(true);
-  $("version-search").oninput = debounce(renderVersionsList, 120);
-  $("version-sort").onchange = renderVersionsList;
+  if ($("btn-refresh-mojang")) $("btn-refresh-mojang").onclick = () => loadVersions(true);
+  if ($("version-search")) $("version-search").oninput = debounce(renderVersionsList, 120);
+  if ($("version-sort")) $("version-sort").onchange = renderVersionsList;
   if ($("version-loader-pick")) $("version-loader-pick").onchange = renderVersionsList;
   document.querySelectorAll("#version-era-filters .pill").forEach((p) => {
     p.onclick = () => {
@@ -3192,7 +3332,7 @@ function wireEvents() {
       renderVersionsList();
     };
   });
-  $("btn-load-more-versions").onclick = () => {
+  if ($("btn-load-more-versions")) $("btn-load-more-versions").onclick = () => {
     state.versionLimit += 60;
     renderVersionsList();
   };
@@ -3205,7 +3345,7 @@ function wireEvents() {
       searchModpacks(false);
     };
   });
-  $("btn-search-modpacks").onclick = () => searchModpacks(false);
+  if ($("btn-search-modpacks")) $("btn-search-modpacks").onclick = () => searchModpacks(false);
   if ($("modpack-sort-filter")) $("modpack-sort-filter").onchange = () => searchModpacks(false);
   if ($("modpack-category-pills")) {
     $("modpack-category-pills").querySelectorAll("[data-mp-cat]").forEach((btn) => {
@@ -3217,7 +3357,7 @@ function wireEvents() {
     });
   }
   if ($("btn-match-profile-filters")) {
-    $("btn-match-profile-filters").onclick = () => {
+    if ($("btn-match-profile-filters")) $("btn-match-profile-filters").onclick = () => {
       const inst = getActiveInstance();
       const mc = inst.mc_version || state.config?.last_version || "";
       const ldr = (inst.loader || state.config?.last_loader || "all").toLowerCase();
@@ -3228,16 +3368,16 @@ function wireEvents() {
       showToast(`Matched filters to ${inst.name || "Active Profile"} (MC ${mc || "Any"})`, "info");
     };
   }
-  $("modpack-search").onkeydown = (e) => {
+  if ($("modpack-search")) $("modpack-search").onkeydown = (e) => {
     if (e.key === "Enter") searchModpacks(false);
   };
-  $("btn-load-more-modpacks").onclick = () => {
+  if ($("btn-load-more-modpacks")) $("btn-load-more-modpacks").onclick = () => {
     state.modpackOffset += 20;
     searchModpacks(true);
   };
 
   // Skins Tab
-  $("btn-flip-skin").onclick = () => {
+  if ($("btn-flip-skin")) $("btn-flip-skin").onclick = () => {
     state.studioSkinYaw += Math.PI;
     renderSkinsTab();
   };
@@ -3249,8 +3389,8 @@ function wireEvents() {
       renderSkinsTab();
     };
   });
-  $("cfg-offline-skin-pack").onchange = (e) => saveConfigValue("skins.apply_offline_pack", e.target.checked);
-  $("btn-apply-skin").onclick = async () => {
+  if ($("cfg-offline-skin-pack")) $("cfg-offline-skin-pack").onchange = (e) => saveConfigValue("skins.apply_offline_pack", e.target.checked);
+  if ($("btn-apply-skin")) $("btn-apply-skin").onclick = async () => {
     try {
       const res = await api().apply_active_skin("");
       $("skin-status-msg").textContent = res.message || "Skin applied!";
@@ -3259,7 +3399,7 @@ function wireEvents() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-sync-official-skin").onclick = async () => {
+  if ($("btn-sync-official-skin")) $("btn-sync-official-skin").onclick = async () => {
     try {
       state.skinsState = await api().sync_official_skin();
       renderSkinsTab();
@@ -3268,7 +3408,7 @@ function wireEvents() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-install-csl").onclick = async () => {
+  if ($("btn-install-csl")) $("btn-install-csl").onclick = async () => {
     try {
       const res = await api().install_skin_mod_addon();
       showToast(`Installed ${res.filename}`, "success");
@@ -3276,8 +3416,8 @@ function wireEvents() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-open-skins-dir").onclick = () => api()?.open_folder("skins");
-  $("btn-reset-skin").onclick = async () => {
+  if ($("btn-open-skins-dir")) $("btn-open-skins-dir").onclick = () => api()?.open_folder("skins");
+  if ($("btn-reset-skin")) $("btn-reset-skin").onclick = async () => {
     try {
       await api().reset_official_skin();
       showToast("Official skin reset.", "info");
@@ -3285,7 +3425,7 @@ function wireEvents() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-skin-import-user").onclick = async () => {
+  if ($("btn-skin-import-user")) $("btn-skin-import-user").onclick = async () => {
     try {
       state.skinsState = await api().import_skin_user($("skin-import-input").value);
       renderSkinsTab();
@@ -3294,7 +3434,7 @@ function wireEvents() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-skin-import-url").onclick = async () => {
+  if ($("btn-skin-import-url")) $("btn-skin-import-url").onclick = async () => {
     try {
       state.skinsState = await api().import_skin_url($("skin-import-input").value, "classic");
       renderSkinsTab();
@@ -3303,7 +3443,7 @@ function wireEvents() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-skin-import-file").onclick = async () => {
+  if ($("btn-skin-import-file")) $("btn-skin-import-file").onclick = async () => {
     try {
       const res = await api().pick_and_import_skin_file("classic");
       if (!res.cancelled && res.state) {
@@ -3315,7 +3455,7 @@ function wireEvents() {
       $("skin-file-fallback").click();
     }
   };
-  $("skin-file-fallback").onchange = (e) => {
+  if ($("skin-file-fallback")) $("skin-file-fallback").onchange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
@@ -3332,7 +3472,7 @@ function wireEvents() {
   };
 
   // Accounts Tab
-  $("btn-add-cracked").onclick = async () => {
+  if ($("btn-add-cracked")) $("btn-add-cracked").onclick = async () => {
     const errEl = $("cracked-error-msg");
     errEl.classList.add("hidden");
     try {
@@ -3345,7 +3485,7 @@ function wireEvents() {
       errEl.classList.remove("hidden");
     }
   };
-  $("btn-microsoft-login").onclick = async () => {
+  if ($("btn-microsoft-login")) $("btn-microsoft-login").onclick = async () => {
     try {
       const res = await api().start_microsoft_login("");
       $("ms-auth-status").textContent = "Complete sign-in in the Microsoft window...";
@@ -3354,7 +3494,7 @@ function wireEvents() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-microsoft-device-login").onclick = async () => {
+  if ($("btn-microsoft-device-login")) $("btn-microsoft-device-login").onclick = async () => {
     try {
       const res = await api().start_microsoft_device_login("");
       $("ms-device-code").textContent = res.user_code || "----";
@@ -3365,11 +3505,11 @@ function wireEvents() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-copy-device-code").onclick = () => {
+  if ($("btn-copy-device-code")) $("btn-copy-device-code").onclick = () => {
     navigator.clipboard?.writeText($("ms-device-code").textContent || "");
     showToast("Code copied!", "success");
   };
-  $("btn-ms-manual-finish").onclick = async () => {
+  if ($("btn-ms-manual-finish")) $("btn-ms-manual-finish").onclick = async () => {
     try {
       await api().finish_microsoft_login_manual($("ms-manual-url").value);
       $("ms-manual-wrap").classList.add("hidden");
@@ -3387,43 +3527,43 @@ function wireEvents() {
     await patchConfig({ java: { ram_mb: mb, min_ram_mb: minRam } });
     syncJavaAndSettingsUI();
   };
-  $("ram-slider").oninput = (e) => {
+  if ($("ram-slider")) $("ram-slider").oninput = (e) => {
     const mb = Number(e.target.value);
     $("ram-readout").textContent = `${mb} MB (${(mb / 1024).toFixed(1)} GB)`;
     $("settings-ram-gb").textContent = `${(mb / 1024).toFixed(1)} GB`;
     $("settings-ram-slider").value = String(mb);
   };
-  $("ram-slider").onchange = (e) => onRamChange(e.target.value);
-  $("settings-ram-slider").oninput = (e) => {
+  if ($("ram-slider")) $("ram-slider").onchange = (e) => onRamChange(e.target.value);
+  if ($("settings-ram-slider")) $("settings-ram-slider").oninput = (e) => {
     const mb = Number(e.target.value);
     $("ram-readout").textContent = `${mb} MB (${(mb / 1024).toFixed(1)} GB)`;
     $("settings-ram-gb").textContent = `${(mb / 1024).toFixed(1)} GB`;
     $("ram-slider").value = String(mb);
   };
-  $("settings-ram-slider").onchange = (e) => onRamChange(e.target.value);
+  if ($("settings-ram-slider")) $("settings-ram-slider").onchange = (e) => onRamChange(e.target.value);
 
-  $("min-ram-input").onchange = async (e) => {
+  if ($("min-ram-input")) $("min-ram-input").onchange = async (e) => {
     await saveConfigValue("java.min_ram_mb", Number(e.target.value));
     syncJavaAndSettingsUI();
   };
-  $("java-mode-select").onchange = async (e) => {
+  if ($("java-mode-select")) $("java-mode-select").onchange = async (e) => {
     await saveConfigValue("java.mode", e.target.value);
     syncJavaAndSettingsUI();
     renderJavaGrid();
   };
-  $("manual-java-path").onchange = (e) => saveConfigValue("java.manual_path", e.target.value);
-  $("jvm-args-input").onchange = (e) => saveConfigValue("java.jvm_args", e.target.value);
-  $("opt-jvm-preset").onchange = async (e) => {
+  if ($("manual-java-path")) $("manual-java-path").onchange = (e) => saveConfigValue("java.manual_path", e.target.value);
+  if ($("jvm-args-input")) $("jvm-args-input").onchange = (e) => saveConfigValue("java.jvm_args", e.target.value);
+  if ($("opt-jvm-preset")) $("opt-jvm-preset").onchange = async (e) => {
     await saveConfigValue("optimization.jvm_preset", e.target.value);
     renderPlayTab();
   };
-  $("opt-parallel-input").onchange = async (e) => {
+  if ($("opt-parallel-input")) $("opt-parallel-input").onchange = async (e) => {
     await saveConfigValue("optimization.parallel_downloads", Number(e.target.value));
     syncJavaAndSettingsUI();
   };
-  $("opt-priority").onchange = (e) => saveConfigValue("optimization.process_priority", e.target.checked ? "high" : "normal");
-  $("opt-autotune").onchange = (e) => saveConfigValue("optimization.auto_tune_options", e.target.checked);
-  $("btn-refresh-java").onclick = () => loadJavaCatalog(true);
+  if ($("opt-priority")) $("opt-priority").onchange = (e) => saveConfigValue("optimization.process_priority", e.target.checked ? "high" : "normal");
+  if ($("opt-autotune")) $("opt-autotune").onchange = (e) => saveConfigValue("optimization.auto_tune_options", e.target.checked);
+  if ($("btn-refresh-java")) $("btn-refresh-java").onclick = () => loadJavaCatalog(true);
 
   // Settings Tab
   document.querySelectorAll("[data-theme-val]").forEach((b) => {
@@ -3438,16 +3578,25 @@ function wireEvents() {
       applyThemeAndI18n();
     };
   });
-  $("cfg-cf-key").onchange = (e) => saveConfigValue("api_keys.curseforge_api_key", e.target.value);
-  $("cfg-mr-key").onchange = (e) => saveConfigValue("api_keys.modrinth_api_key", e.target.value);
-  $("cfg-ms-client").onchange = (e) => saveConfigValue("api_keys.microsoft_client_id", e.target.value);
-  $("cfg-width").onchange = (e) => saveConfigValue("game.width", Number(e.target.value));
-  $("cfg-height").onchange = (e) => saveConfigValue("game.height", Number(e.target.value));
-  $("cfg-fullscreen").onchange = (e) => saveConfigValue("game.fullscreen", e.target.checked);
+  if ($("cfg-cf-key")) $("cfg-cf-key").onchange = (e) => saveConfigValue("api_keys.curseforge_api_key", e.target.value);
+  if ($("cfg-mr-key")) $("cfg-mr-key").onchange = (e) => saveConfigValue("api_keys.modrinth_api_key", e.target.value);
+  if ($("cfg-ms-client")) $("cfg-ms-client").onchange = (e) => saveConfigValue("api_keys.microsoft_client_id", e.target.value);
+  if ($("cfg-width")) $("cfg-width").onchange = (e) => saveConfigValue("game.width", Number(e.target.value));
+  if ($("cfg-height")) $("cfg-height").onchange = (e) => saveConfigValue("game.height", Number(e.target.value));
+  if ($("cfg-fullscreen")) $("cfg-fullscreen").onchange = (e) => saveConfigValue("game.fullscreen", e.target.checked);
   if ($("cfg-borderless-fullscreen")) $("cfg-borderless-fullscreen").onchange = (e) => saveConfigValue("game.borderless_fullscreen", e.target.checked);
-  $("cfg-hide-on-start").onchange = (e) => saveConfigValue("game.close_launcher_on_start", e.target.checked);
+  if ($("cfg-hide-on-start")) $("cfg-hide-on-start").onchange = (e) => saveConfigValue("game.close_launcher_on_start", e.target.checked);
+  if ($("cfg-experimental-mode")) {
+    if ($("cfg-experimental-mode")) $("cfg-experimental-mode").onchange = async (e) => {
+      const on = Boolean(e.target.checked);
+      await saveConfigValue("experimental_mode", on);
+      if (state.config) state.config.experimental_mode = on;
+      syncExperimentalModeUI();
+      showToast(on ? "Experimental Mode enabled (Horizon Rust 26.4.1 unlocked)" : "Experimental Mode disabled", "info");
+    };
+  }
 
-  $("btn-test-apis").onclick = async () => {
+  if ($("btn-test-apis")) $("btn-test-apis").onclick = async () => {
     const row = $("api-status-row");
     row.innerHTML = `<span class="muted">Testing APIs...</span>`;
     try {
@@ -3464,13 +3613,13 @@ function wireEvents() {
     }
   };
 
-  $("btn-clear-console").onclick = () => {
+  if ($("btn-clear-console")) $("btn-clear-console").onclick = () => {
     state.consoleLogs = [];
     $("console-box").innerHTML = "";
   };
 
   // First-Run Wizard
-  $("btn-reopen-wizard").onclick = () => $("wizard-overlay").classList.remove("hidden");
+  if ($("btn-reopen-wizard")) $("btn-reopen-wizard").onclick = () => $("wizard-overlay").classList.remove("hidden");
   document.querySelectorAll("#wizard-mode .seg-btn").forEach((b) => {
     b.onclick = () => {
       const mode = b.dataset.modeVal;
@@ -3479,14 +3628,14 @@ function wireEvents() {
       $("wizard-official-box").classList.toggle("hidden", mode !== "official");
     };
   });
-  $("btn-wizard-ms-login").onclick = async () => {
+  if ($("btn-wizard-ms-login")) $("btn-wizard-ms-login").onclick = async () => {
     try {
       await api().start_microsoft_login("");
     } catch (err) {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-wizard-finish").onclick = async () => {
+  if ($("btn-wizard-finish")) $("btn-wizard-finish").onclick = async () => {
     const errEl = $("wizard-error-msg");
     errEl.classList.add("hidden");
     const isCracked = !$("wizard-cracked-box").classList.contains("hidden");
@@ -3501,25 +3650,26 @@ function wireEvents() {
       }
     }
     const ver = $("wizard-version-select").value || "1.21.4";
-    const ldr = $("wizard-loader-select").value || "vanilla";
+    const ldr = $("wizard-loader-select").value || "fabric";
     await patchConfig({ first_run_completed: true, last_version: ver, last_loader: ldr });
     const inst = getActiveInstance();
     await api().update_instance(inst.id, ver, ldr);
     $("wizard-overlay").classList.add("hidden");
     await reloadBootstrapConfig();
-    showToast("Welcome to Obsidian Client!", "success");
+    showToast("Welcome to Astren Client!", "success");
   };
 }
 
 
 /* ==========================================================================
-   Obsidian Client — Profile Wizard, Splash & Navigation
+   Astren Client — Profile Wizard, Splash & Navigation
    ========================================================================== */
 function dismissSplash() {
-  const sp = $("splash-screen");
-  if (sp && !sp.classList.contains("fade-out")) {
-    sp.classList.add("fade-out");
-  }
+  const splash = $("splash-screen");
+  if (!splash) return;
+  splash.classList.add("hidden", "done");
+  splash.style.display = "none";
+  try { splash.remove(); } catch {}
 }
 
 const PW_TITLES = [
@@ -3541,7 +3691,9 @@ function renderProfileWizardStep() {
     d.classList.toggle("done", n < step);
   });
   document.querySelectorAll("#profile-wizard-modal .pw-step-pane").forEach((pane) => {
-    pane.classList.toggle("active", Number(pane.dataset.pwStep) === step);
+    const isCur = Number(pane.dataset.pwStep) === step;
+    pane.classList.toggle("active", isCur);
+    pane.classList.toggle("hidden", !isCur);
   });
   if ($("btn-pw-prev")) $("btn-pw-prev").disabled = step <= 1;
   if ($("btn-pw-next")) $("btn-pw-next").classList.toggle("hidden", step >= 6);
@@ -3551,7 +3703,7 @@ function renderProfileWizardStep() {
     $("pw-review-box").innerHTML = `
       <div class="pw-review-row"><span>Profile Name</span><strong>${escapeHtml($("pw-name")?.value || "")}</strong></div>
       <div class="pw-review-row"><span>Minecraft</span><strong class="mono">${escapeHtml($("pw-version")?.value || "1.21.4")}</strong></div>
-      <div class="pw-review-row"><span>Mod Loader</span><strong>${escapeHtml((state.pwLoader || "vanilla").toUpperCase())}</strong></div>
+      <div class="pw-review-row"><span>Mod Loader</span><strong>${escapeHtml((state.pwLoader || "fabric").toUpperCase())}</strong></div>
       <div class="pw-review-row"><span>Java Runtime</span><strong>${escapeHtml(($("pw-java-mode")?.value || "auto").toUpperCase())}</strong></div>
       <div class="pw-review-row"><span>Allocated RAM</span><strong class="mono">${ramMb} MB (${(ramMb / 1024).toFixed(1)} GB)</strong></div>
       <div class="pw-review-row"><span>Isolation</span><strong>Dedicated Directory</strong></div>
@@ -3559,103 +3711,143 @@ function renderProfileWizardStep() {
   }
 }
 
-function openProfileWizard() {
+function openProfileWizard(presetLoader = "fabric") {
+  const chosenLoader = (typeof presetLoader === "string" && presetLoader) ? presetLoader : "fabric";
+  const allowHz = Boolean(state.config?.experimental_mode);
+  const initialLoader = (chosenLoader === "horizon" && allowHz) ? "horizon" : "fabric";
   state.pwStep = 1;
-  state.pwLoader = "fabric";
-  if ($("pw-name")) $("pw-name").value = "";
+  state.pwLoader = initialLoader;
+  if ($("pw-name")) $("pw-name").value = initialLoader === "horizon" ? "Horizon Rust" : "";
   if ($("pw-error")) $("pw-error").classList.add("hidden");
   const curRam = Math.min(16384, Math.max(1024, Number(state.config?.java?.ram_mb || 4096)));
   if ($("pw-ram-slider")) $("pw-ram-slider").value = String(curRam);
   if ($("pw-ram-label")) $("pw-ram-label").textContent = `${curRam} MB (${(curRam / 1024).toFixed(1)} GB)`;
   document.querySelectorAll("#pw-loader-grid .pw-choice").forEach((b) => {
-    b.classList.toggle("active", b.dataset.pwLoader === "fabric");
+    b.classList.toggle("active", b.dataset.pwLoader === initialLoader);
   });
+  if (initialLoader === "horizon" && $("pw-version")) {
+    if (!Array.from($("pw-version").options).some((o) => o.value === "26.4.1")) {
+      const opt = document.createElement("option");
+      opt.value = "26.4.1";
+      opt.textContent = "26.4.1 (Horizon Rust)";
+      $("pw-version").prepend(opt);
+    }
+    $("pw-version").value = "26.4.1";
+  }
+  syncExperimentalModeUI();
   renderProfileWizardStep();
   $("profile-wizard-modal")?.classList.remove("hidden");
+  setTimeout(() => $("pw-name")?.focus(), 40);
 }
 
 function closeProfileWizard() {
   $("profile-wizard-modal")?.classList.add("hidden");
 }
 
+function onEl(id, event, handler) {
+  const el = $(id);
+  if (!el) return null;
+  const prop = "on" + event;
+  if (prop in el || event === "click" || event === "change" || event === "input" || event === "keydown") {
+    el[prop] = handler;
+  } else {
+    el.addEventListener(event, handler);
+  }
+  return el;
+}
+
+function onAll(selector, event, handler) {
+  document.querySelectorAll(selector).forEach((el) => {
+    const prop = "on" + event;
+    if (prop in el || event === "click" || event === "change" || event === "input" || event === "keydown") {
+      el[prop] = (e) => handler(el, e);
+    } else {
+      el.addEventListener(event, (e) => handler(el, e));
+    }
+  });
+}
+
 function wireBlackDiamondControls() {
   // Collapsible Sidebar
-  $("btn-toggle-sidebar").onclick = () => {
-    $("obsidian-rail")?.classList.toggle("collapsed");
-  };
+  onEl("btn-toggle-sidebar", "click", () => {
+    $("astren-rail")?.classList.toggle("expanded");
+  });
 
-  // Silent-style Version/Loader Quick-Config Drawer
-  $("btn-toggle-launch-drawer").onclick = () => {
+  // Launch Quick-Config Drawer
+  onEl("btn-toggle-launch-drawer", "click", () => {
     $("launch-config-drawer")?.classList.toggle("hidden");
-  };
+  });
 
   // Boost 3-Section Filter Tabs
-  document.querySelectorAll("#boost-cat-tabs .seg-btn").forEach((btn) => {
-    btn.onclick = () => {
-      const target = btn.dataset.boostSec || "all";
-      document.querySelectorAll("#boost-cat-tabs .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
-      document.querySelectorAll("#tab-boost .boost-group").forEach((grp) => {
-        grp.classList.toggle("hidden", target !== "all" && grp.dataset.boostGroup !== target);
-      });
-    };
+  onAll("#boost-cat-tabs .seg-btn", "click", (btn) => {
+    const target = btn.dataset.boostSec || "all";
+    document.querySelectorAll("#boost-cat-tabs .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    document.querySelectorAll("#tab-boost .boost-group").forEach((grp) => {
+      grp.classList.toggle("hidden", target !== "all" && grp.dataset.boostGroup !== target);
+    });
   });
 
   // Categorized Settings Sub-Nav
-  document.querySelectorAll("#settings-cat-nav .settings-cat-btn").forEach((btn) => {
-    btn.onclick = () => {
-      const cat = btn.dataset.settingsCat || "all";
-      document.querySelectorAll("#settings-cat-nav .settings-cat-btn").forEach((b) => b.classList.toggle("active", b === btn));
-      document.querySelectorAll("#tab-settings [data-settings-panel]").forEach((panel) => {
-        panel.classList.toggle("hidden", cat !== "all" && panel.dataset.settingsPanel !== cat);
-      });
-    };
+  onAll("#settings-cat-nav .settings-cat-btn", "click", (btn) => {
+    const cat = btn.dataset.settingsCat || "all";
+    document.querySelectorAll("#settings-cat-nav .settings-cat-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    document.querySelectorAll("#tab-settings [data-settings-panel]").forEach((panel) => {
+      panel.classList.toggle("hidden", cat !== "all" && panel.dataset.settingsPanel !== cat);
+    });
   });
 
   // Console Auto-Scroll Toggle
-  $("console-autoscroll").onchange = (e) => {
+  onEl("console-autoscroll", "change", (e) => {
     state.consoleAutoScroll = Boolean(e.target.checked);
     if (state.consoleAutoScroll && $("console-box")) {
       $("console-box").scrollTop = $("console-box").scrollHeight;
     }
-  };
+  });
 
-  // 6-Step Profile Creation Wizard
-  $("btn-open-profile-wizard").onclick = openProfileWizard;
-  $("btn-close-profile-wizard").onclick = closeProfileWizard;
-  $("profile-wizard-modal").onclick = (e) => {
-    if (e.target.id === "profile-wizard-modal") closeProfileWizard();
-  };
-  document.querySelectorAll("#pw-loader-grid .pw-choice").forEach((btn) => {
-    btn.onclick = () => {
-      state.pwLoader = btn.dataset.pwLoader || "vanilla";
-      document.querySelectorAll("#pw-loader-grid .pw-choice").forEach((b) => b.classList.toggle("active", b === btn));
-    };
+  // 6-Step Profile Creation Wizard (bulletproof isolated bindings)
+  onEl("btn-open-profile-wizard", "click", () => openProfileWizard());
+  onEl("btn-close-profile-wizard", "click", closeProfileWizard);
+  onEl("profile-wizard-modal", "click", (e) => {
+    if (e.target && e.target.id === "profile-wizard-modal") closeProfileWizard();
   });
-  $("pw-ram-slider").oninput = (e) => {
-    const mb = Number(e.target.value);
-    $("pw-ram-label").textContent = `${mb} MB (${(mb / 1024).toFixed(1)} GB)`;
-  };
-  document.querySelectorAll("#pw-ram-presets .pill").forEach((btn) => {
-    btn.onclick = () => {
-      const mb = Number(btn.dataset.pwRam || 4096);
-      $("pw-ram-slider").value = String(mb);
-      $("pw-ram-label").textContent = `${mb} MB (${(mb / 1024).toFixed(1)} GB)`;
-      document.querySelectorAll("#pw-ram-presets .pill").forEach((b) => b.classList.toggle("active", b === btn));
-    };
-  });
-  $("btn-pw-prev").onclick = () => {
-    if (state.pwStep > 1) {
-      state.pwStep -= 1;
-      $("pw-error")?.classList.add("hidden");
-      renderProfileWizardStep();
+
+  onAll("#pw-loader-grid .pw-choice", "click", (btn) => {
+    state.pwLoader = btn.dataset.pwLoader || "fabric";
+    document.querySelectorAll("#pw-loader-grid .pw-choice").forEach((b) => b.classList.toggle("active", b === btn));
+    const isHz = state.pwLoader === "horizon";
+    $("pw-horizon-notice")?.classList.toggle("hidden", !isHz);
+    if (isHz && $("pw-version")) {
+      if (!Array.from($("pw-version").options).some((o) => o.value === "26.4.1")) {
+        const opt = document.createElement("option");
+        opt.value = "26.4.1";
+        opt.textContent = "26.4.1 (Horizon Rust)";
+        $("pw-version").prepend(opt);
+      }
+      $("pw-version").value = "26.4.1";
     }
-  };
-  $("btn-pw-next").onclick = () => {
+  });
+
+  onEl("pw-ram-slider", "input", (e) => {
+    const mb = Number(e.target.value);
+    if ($("pw-ram-label")) $("pw-ram-label").textContent = `${mb} MB (${(mb / 1024).toFixed(1)} GB)`;
+  });
+
+  onAll("#pw-ram-presets .pill", "click", (btn) => {
+    const mb = Number(btn.dataset.pwRam || 4096);
+    if ($("pw-ram-slider")) $("pw-ram-slider").value = String(mb);
+    if ($("pw-ram-label")) $("pw-ram-label").textContent = `${mb} MB (${(mb / 1024).toFixed(1)} GB)`;
+    document.querySelectorAll("#pw-ram-presets .pill").forEach((b) => b.classList.toggle("active", b === btn));
+  });
+
+  const advanceWizardStep = () => {
     if (state.pwStep === 1) {
       const name = ($("pw-name")?.value || "").trim();
       if (name.length < 3 || !/^[A-Za-z0-9_ -]+$/.test(name)) {
-        $("pw-error").textContent = "Profile name must be at least 3 English characters (A-Z, 0-9, _, -).";
-        $("pw-error").classList.remove("hidden");
+        if ($("pw-error")) {
+          $("pw-error").textContent = "Profile name must be at least 3 English characters (A-Z, 0-9, _, -).";
+          $("pw-error").classList.remove("hidden");
+        }
+        $("pw-name")?.focus();
         return;
       }
     }
@@ -3665,10 +3857,28 @@ function wireBlackDiamondControls() {
       renderProfileWizardStep();
     }
   };
-  $("btn-pw-create").onclick = async () => {
+
+  onEl("pw-name", "keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      advanceWizardStep();
+    }
+  });
+
+  onEl("btn-pw-prev", "click", () => {
+    if (state.pwStep > 1) {
+      state.pwStep -= 1;
+      $("pw-error")?.classList.add("hidden");
+      renderProfileWizardStep();
+    }
+  });
+
+  onEl("btn-pw-next", "click", advanceWizardStep);
+
+  onEl("btn-pw-create", "click", async () => {
     const name = ($("pw-name")?.value || "").trim();
     const mcVer = $("pw-version")?.value || "1.21.4";
-    const loader = state.pwLoader || "vanilla";
+    const loader = state.pwLoader || "fabric";
     const javaMode = $("pw-java-mode")?.value || "auto";
     const ramMb = Number($("pw-ram-slider")?.value || 4096);
     try {
@@ -3684,10 +3894,12 @@ function wireBlackDiamondControls() {
       await reloadBootstrapConfig();
       showToast(`Profile "${name}" created & activated!`, "success");
     } catch (err) {
-      $("pw-error").textContent = err.message || String(err);
-      $("pw-error").classList.remove("hidden");
+      if ($("pw-error")) {
+        $("pw-error").textContent = err.message || String(err);
+        $("pw-error").classList.remove("hidden");
+      }
     }
-  };
+  });
 }
 
 
@@ -3834,8 +4046,8 @@ function wireContentHubControls() {
       });
     };
   });
-  $("btn-refresh-content").onclick = loadContentHub;
-  $("btn-import-mod-file").onclick = async () => {
+  if ($("btn-refresh-content")) $("btn-refresh-content").onclick = loadContentHub;
+  if ($("btn-import-mod-file")) $("btn-import-mod-file").onclick = async () => {
     try {
       const res = await api().pick_and_import_mod();
       if (!res.cancelled) {
@@ -3847,7 +4059,7 @@ function wireContentHubControls() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-import-world-zip").onclick = async () => {
+  if ($("btn-import-world-zip")) $("btn-import-world-zip").onclick = async () => {
     try {
       const res = await api().pick_and_import_world();
       if (!res.cancelled) {
@@ -3858,7 +4070,7 @@ function wireContentHubControls() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-import-rp-zip").onclick = async () => {
+  if ($("btn-import-rp-zip")) $("btn-import-rp-zip").onclick = async () => {
     try {
       const res = await api().pick_and_import_resource_pack();
       if (!res.cancelled) {
@@ -3869,7 +4081,7 @@ function wireContentHubControls() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-import-shader-zip").onclick = async () => {
+  if ($("btn-import-shader-zip")) $("btn-import-shader-zip").onclick = async () => {
     try {
       const res = await api().pick_and_import_shader_pack();
       if (!res.cancelled) {
@@ -3880,19 +4092,19 @@ function wireContentHubControls() {
       showToast(err.message || String(err), "error");
     }
   };
-  $("btn-browse-mr-rp").onclick = () => {
+  if ($("btn-browse-mr-rp")) $("btn-browse-mr-rp").onclick = () => {
     state.modpackSource = "modrinth";
     if ($("modpack-type-filter")) $("modpack-type-filter").value = "resourcepack";
     switchTab("modpacks");
     searchModpacks(false);
   };
-  $("btn-browse-mr-shaders").onclick = () => {
+  if ($("btn-browse-mr-shaders")) $("btn-browse-mr-shaders").onclick = () => {
     state.modpackSource = "modrinth";
     if ($("modpack-type-filter")) $("modpack-type-filter").value = "shader";
     switchTab("modpacks");
     searchModpacks(false);
   };
-  $("btn-install-desktop-icon").onclick = async () => {
+  if ($("btn-install-desktop-icon")) $("btn-install-desktop-icon").onclick = async () => {
     try {
       const res = await api().install_desktop_shortcut();
       showToast(res.message || "Desktop shortcut created!", res.ok ? "success" : "info");
@@ -3905,8 +4117,8 @@ function wireContentHubControls() {
 async function reloadBootstrapConfig() {
   if (!api()) return;
   const boot = await api().get_bootstrap_state();
-  state.appName = boot.app_name || "Obsidian Client";
-  state.appVersion = boot.app_version || "2.4.0";
+  state.appName = boot.app_name || "Astren Client";
+  state.appVersion = boot.app_version || "1.0.0";
   state.config = boot.config;
   state.translations = boot.translations || state.translations;
   state.accentColors = boot.accent_colors || {};
@@ -3923,628 +4135,96 @@ async function reloadBootstrapConfig() {
   if ($("cfg-app-dir")) $("cfg-app-dir").value = boot.app_dir || "";
 
   const safe = (fn) => { try { fn(); } catch (e) { console.error(e); } };
+  // Critical path: paint only the visible Play tab & header before dismissing splash
   safe(applyThemeAndI18n);
   safe(renderPlatformAndHardware);
+  safe(() => {
+    const isMac = Boolean(state.platform?.is_macos) || /mac/i.test(navigator.platform || "");
+    const isWin = Boolean(state.platform?.is_windows) || /win/i.test(navigator.platform || "");
+    document.documentElement.dataset.os = isMac ? "macos" : (isWin ? "windows" : "linux");
+    if (isMac) {
+      document.querySelectorAll("kbd").forEach((k) => {
+        if (k.textContent && k.textContent.includes("Ctrl+")) {
+          k.textContent = k.textContent.replace("Ctrl+", "⌘");
+        }
+      });
+    }
+  });
   safe(renderPlayTab);
-  safe(renderAccounts);
-  safe(renderSkinsTab);
-  safe(syncJavaAndSettingsUI);
-  safe(renderFpsBoostSuite);
-  safe(renderPartnerServers);
-  safe(renderFeaturedServers);
-  safe(renderDownloadsTab);
-  safe(renderServers);
   if (typeof boot.game_running === "boolean") {
     syncLaunchStopButtons(boot.game_running, getActiveInstance().mc_version || state.config?.last_version || "Minecraft");
   }
+  // Defer off-screen tab hydration until after first paint so startup feels instantaneous
+  setTimeout(() => {
+    safe(renderAccounts);
+    safe(renderSkinsTab);
+    safe(syncJavaAndSettingsUI);
+    safe(renderFpsBoostSuite);
+    safe(renderPartnerServers);
+    safe(renderFeaturedServers);
+    safe(renderDownloadsTab);
+    safe(renderServers);
+  }, 0);
 }
 
+let _uiControlsWired = false;
+let _bootstrapped = false;
+
+function wireAllUIControlsOnce() {
+  if (_uiControlsWired) return;
+  _uiControlsWired = true;
+  const steps = [
+    ["wireEvents", () => wireEvents()],
+    ["wireBlackDiamondControls", () => wireBlackDiamondControls()],
+    ["wireRailTooltipPortal", () => wireRailTooltipPortal()],
+    ["wireContentHubControls", () => wireContentHubControls()],
+    ["initDiscordRpcAndUpdaterUI", () => { if (typeof initDiscordRpcAndUpdaterUI === "function") initDiscordRpcAndUpdaterUI(); }],
+    ["initWorkspaceOnglets", () => { if (typeof initWorkspaceOnglets === "function") initWorkspaceOnglets(); }],
+    ["bindUltraPerfUI", () => { if (typeof bindUltraPerfUI === "function") bindUltraPerfUI(); }],
+  ];
+  for (const [name, fn] of steps) {
+    try { fn(); } catch (e) { console.error(`[Astren UI] ${name} error:`, e); }
+  }
+}
+
+let _bootstrapping = false;
+let _bootstrapRetries = 0;
+
 async function bootstrap() {
-  try { wireEvents(); } catch (e) { console.error("wireEvents error:", e); }
-  try { wireBlackDiamondControls(); wireRailTooltipPortal(); } catch (e) { console.error("wireBlackDiamondControls error:", e); }
-  try { wireContentHubControls(); } catch (e) { console.error("wireContentHubControls error:", e); }
-  if (!api()) {
-    setTimeout(dismissSplash, 350);
+  wireAllUIControlsOnce();
+  if (_bootstrapped || _bootstrapping) return;
+  if (!api()) return;
+  _bootstrapping = true;
+  try {
+    await reloadBootstrapConfig();
+    _bootstrapped = true;
+  } catch (err) {
+    console.error("[Astren] bootstrap failed, will retry:", err);
+    _bootstrapping = false;
+    if (_bootstrapRetries < 8) {
+      _bootstrapRetries += 1;
+      setTimeout(() => { if (!_bootstrapped) bootstrap(); }, 250);
+    }
     return;
   }
-  await reloadBootstrapConfig();
-  setTimeout(dismissSplash, 280);
+  _bootstrapping = false;
+  requestAnimationFrame(dismissSplash);
   if (!state.config?.first_run_completed) {
     $("wizard-overlay")?.classList.remove("hidden");
   }
-  loadVersions(false);
-  pollTelemetry();
-  const isLite = document.documentElement.getAttribute("data-perf") === "lite";
-  setInterval(() => { if (!document.hidden && !state.gameRunning) pollTelemetry(); }, isLite ? 20000 : 10000);
-}
-setTimeout(dismissSplash, 1400);
-
-window.addEventListener("pywebviewready", bootstrap);
-if (document.readyState === "complete" && api()) {
-  bootstrap();
+  setTimeout(() => {
+    loadVersions(false);
+    pollTelemetry();
+    if (typeof loadAstrenMizeUI === "function") loadAstrenMizeUI();
+    if (typeof loadFpsPerfUI === "function") loadFpsPerfUI();
+  }, 60);
+  setInterval(() => { if (!document.hidden && document.hasFocus() && !state.gameRunning) pollTelemetry(); }, 25000);
 }
 
-
-/* ==========================================================================
-   SHIFT GUI STUDIO PRO CONTROLLER (ALL 33 MODULES INDIVIDUALLY TUNED)
-   ========================================================================== */
-const SHIFT_GUI_META = {
-  fps: { icon: "⚡", name: "FPS Counter", desc_en: "Live frame rate & frametime telemetry", desc_ar: "عرض معدل الإطارات وزمن الإطار الحي", hud: true, schema: [
-    { key: "show_frametime", type: "bool", en: "Show Frametime (ms)", ar: "إظهار زمن الإطار (ms)" },
-    { key: "dynamic_color", type: "bool", en: "Dynamic FPS Color", ar: "تلوين تلقائي حسب الفريمات" },
-    { key: "brackets", type: "bool", en: "Bracket Style [FPS]", ar: "إطار أقواس [FPS]" },
-  ]},
-  cps: { icon: "🖱️", name: "CPS Counter", desc_en: "Left & right clicks per second tracker", desc_ar: "عداد ضغطات الماوس LMB و RMB", hud: true, schema: [
-    { key: "show_rmb", type: "bool", en: "Show Right Click (RMB)", ar: "إظهار ضغطات الزر الأيمن" },
-    { key: "separator", type: "select", en: "Separator", ar: "الفاصل", choices: ["|", "/", "•"] },
-    { key: "peak_indicator", type: "bool", en: "Highlight Peak CPS", ar: "تمييز أعلى CPS" },
-  ]},
-  ping: { icon: "📶", name: "Ping Display", desc_en: "Real-time server latency with color tiers", desc_ar: "عرض البينج الفعلي مع تدرج لوني", hud: true, schema: [
-    { key: "color_by_ms", type: "bool", en: "Color by Latency", ar: "تلوين حسب سرعة البينج" },
-    { key: "show_ms_suffix", type: "bool", en: "Show 'ms' Suffix", ar: "إظهار وحدة ms" },
-    { key: "hide_singleplayer", type: "bool", en: "Hide in Singleplayer", ar: "إخفاء في اللعب الفردي" },
-  ]},
-  coords: { icon: "🧭", name: "Coordinates", desc_en: "X / Y / Z, facing direction & chunk info", desc_ar: "الإحداثيات والاتجاه ورقم التشانك", hud: true, schema: [
-    { key: "layout", type: "select", en: "Layout", ar: "التخطيط", choices: ["horizontal", "vertical"] },
-    { key: "show_facing", type: "bool", en: "Show Facing (N/E/S/W)", ar: "إظهار الاتجاه" },
-    { key: "show_chunk", type: "bool", en: "Show Chunk Coords", ar: "إظهار إحداثيات التشانك" },
-  ]},
-  direction: { icon: "⬆️", name: "Direction HUD", desc_en: "Lunar-style top compass bar with degrees", desc_ar: "بوصلة علوية بأسلوب Lunar بالدرجات", hud: true, schema: [
-    { key: "style", type: "select", en: "Compass Style", ar: "نمط البوصلة", choices: ["lunar_bar", "compact"] },
-    { key: "show_degrees", type: "bool", en: "Show Yaw Degrees", ar: "إظهار زاوية الاتجاه" },
-  ]},
-  biome: { icon: "🌲", name: "Biome Display", desc_en: "Shows current Minecraft biome dynamically", desc_ar: "عرض اسم البايوم الحالي بتلوين ذكي", hud: true, schema: [
-    { key: "color_by_biome", type: "bool", en: "Biome Accent Color", ar: "تلوين حسب نوع البايوم" },
-    { key: "show_icon", type: "bool", en: "Show Biome Icon", ar: "إظهار أيقونة البايوم" },
-  ]},
-  clock: { icon: "🕒", name: "Real Clock", desc_en: "Local system time & optional date overlay", desc_ar: "عرض الوقت الحقيقي والتاريخ داخل اللعبة", hud: true, schema: [
-    { key: "format_24h", type: "bool", en: "24-Hour Format", ar: "نظام 24 ساعة" },
-    { key: "show_seconds", type: "bool", en: "Show Seconds", ar: "إظهار الثواني" },
-    { key: "show_date", type: "bool", en: "Show Date", ar: "إظهار التاريخ" },
-  ]},
-  server_ip: { icon: "🌐", name: "Server IP", desc_en: "Displays active multiplayer server address", desc_ar: "عرض عنوان السيرفر المتصل به", hud: true, schema: [
-    { key: "show_port", type: "bool", en: "Show Server Port", ar: "إظهار البورت" },
-    { key: "show_icon", type: "bool", en: "Show Globe Icon", ar: "إظهار الأيقونة" },
-    { key: "hide_singleplayer", type: "bool", en: "Hide in Singleplayer", ar: "إخفاء في اللعب الفردي" },
-  ]},
-  memory: { icon: "🧠", name: "Memory HUD", desc_en: "Live JVM heap RAM usage & alert cap", desc_ar: "مراقبة استهلاك رام الجافا وتنبيه الامتلاء", hud: true, schema: [
-    { key: "show_percent", type: "bool", en: "Show Percentage", ar: "إظهار النسبة المئوية" },
-    { key: "show_gb", type: "bool", en: "Show Used GB", ar: "إظهار الجيجابايت" },
-    { key: "warn_percent", type: "range", min: 60, max: 95, step: 5, en: "Warning Threshold %", ar: "نسبة التنبيه %" },
-  ]},
-  speedometer: { icon: "💨", name: "Speedometer", desc_en: "Real-time player speed in b/s or km/h", desc_ar: "قياس سرعة حركة اللاعب بالبلوك/ثانية", hud: true, schema: [
-    { key: "unit", type: "select", en: "Speed Unit", ar: "وحدة السرعة", choices: ["b/s", "km/h"] },
-    { key: "include_vertical", type: "bool", en: "Include Y-Axis Speed", ar: "حساب السرعة الرأسية" },
-    { key: "decimals", type: "range", min: 0, max: 3, step: 1, en: "Decimal Places", ar: "الخانات العشرية" },
-  ]},
-  day_counter: { icon: "☀️", name: "Day Counter", desc_en: "Tracks Minecraft world days & phase", desc_ar: "عداد أيام عالم السيرفايفل ووقت اليوم", hud: true, schema: [
-    { key: "prefix", type: "text", en: "Label Prefix", ar: "البادئة" },
-    { key: "show_phase_icon", type: "bool", en: "Show Day/Night Icon", ar: "إظهار أيقونة الليل والنهار" },
-  ]},
-  keystrokes: { icon: "⌨️", name: "Keystrokes", desc_en: "Animated WASD + Space + LMB/RMB + CPS", desc_ar: "عرض أزرار الحركة والماوس والـ CPS", hud: true, schema: [
-    { key: "show_mouse", type: "bool", en: "Show LMB / RMB", ar: "إظهار أزرار الماوس" },
-    { key: "show_spacebar", type: "bool", en: "Show Spacebar", ar: "إظهار زر المسافة" },
-    { key: "show_cps_inside", type: "bool", en: "Show CPS on Mouse Keys", ar: "إظهار CPS داخل أزرار الماوس" },
-    { key: "fade_ms", type: "range", min: 0, max: 200, step: 20, en: "Fade Speed (ms)", ar: "سرعة التلاشي (ms)" },
-  ]},
-  togglesprint: { icon: "🏃", name: "ToggleSprint", desc_en: "Auto-sprint + creative fly speed boost", desc_ar: "جري تلقائي مع تسريع الطيران", hud: true, schema: [
-    { key: "auto_on_join", type: "bool", en: "Enable Automatically on Join", ar: "تفعيل تلقائي عند الدخول" },
-    { key: "fly_boost", type: "range", min: 1, max: 4, step: 1, en: "Creative Fly Boost (x)", ar: "تسريع الطيران (x)" },
-    { key: "hide_hud_text", type: "bool", en: "Hide Status Text", ar: "إخفاء نص الحالة" },
-  ]},
-  togglesneak: { icon: "🥷", name: "ToggleSneak", desc_en: "Clean crouch toggle for fast bridging", desc_ar: "تبديل التسلل للبناء السريع", hud: true, schema: [
-    { key: "sneak_in_gui", type: "bool", en: "Keep Sneaking in Chests/GUI", ar: "استمرار التسلل داخل القوائم" },
-    { key: "hold_override", type: "bool", en: "Hold Key Overrides Toggle", ar: "الضغط المطول يلغي التثبيت" },
-    { key: "hide_hud_text", type: "bool", en: "Hide Status Text", ar: "إخفاء نص الحالة" },
-  ]},
-  armor: { icon: "🛡️", name: "ArmorStatus", desc_en: "Armor & held item durability with low alert", desc_ar: "عرض متانة الدروع والسيف مع تنبيه الكسر", hud: true, schema: [
-    { key: "orientation", type: "select", en: "Orientation", ar: "الاتجاه", choices: ["vertical", "horizontal"] },
-    { key: "durability_mode", type: "select", en: "Durability Style", ar: "طريقة عرض المتانة", choices: ["percent", "raw"] },
-    { key: "show_held_item", type: "bool", en: "Show Held Weapon/Tool", ar: "إظهار الأداة باليد" },
-    { key: "low_alert", type: "range", min: 5, max: 40, step: 5, en: "Low Alert %", ar: "تنبيه انخفاض المتانة %" },
-  ]},
-  potions: { icon: "🧪", name: "PotionEffects", desc_en: "Active potion timers with low-time blink", desc_ar: "عرض تأثيرات الجرعات والوميض قبل انتهائها", hud: true, schema: [
-    { key: "show_duration", type: "bool", en: "Show Timers", ar: "إظهار الوقت المتبقي" },
-    { key: "blink_below_sec", type: "range", min: 0, max: 20, step: 2, en: "Blink Below (sec)", ar: "وميض تحت (ثانية)" },
-    { key: "compact_mode", type: "bool", en: "Compact Icons Only", ar: "وضع مضغوط" },
-    { key: "exclude_ambient", type: "bool", en: "Hide Beacon Ambient", ar: "إخفاء تأثيرات البيكون" },
-  ]},
-  combo: { icon: "🔥", name: "Combo Counter", desc_en: "Tracks consecutive PvP hit streaks", desc_ar: "عداد ضربات الكومبو المتتالية في PvP", hud: true, schema: [
-    { key: "reset_after_sec", type: "range", min: 1, max: 8, step: 1, en: "Reset Timeout (sec)", ar: "إعادة التصفير بعد (ثانية)" },
-    { key: "show_zero", type: "bool", en: "Show When 0", ar: "إظهار عند الصفر" },
-    { key: "label_style", type: "select", en: "Label Style", ar: "نمط النص", choices: ["Combo", "Hits"] },
-  ]},
-  reach: { icon: "📏", name: "Reach Display", desc_en: "Exact PvP attack distance measurement", desc_ar: "قياس مسافة الضربة الدقيقة في PvP", hud: true, schema: [
-    { key: "decimals", type: "range", min: 1, max: 3, step: 1, en: "Decimal Precision", ar: "دقة الكسور" },
-    { key: "combat_only", type: "bool", en: "Only Show in Combat", ar: "إظهار أثناء القتال فقط" },
-    { key: "highlight_long_hit", type: "bool", en: "Highlight 2.9+ Hits", ar: "تمييز الضربات البعيدة" },
-  ]},
-  hit_color: { icon: "💥", name: "Hit Color", desc_en: "Custom damage overlay tint on hit targets", desc_ar: "تخصيص لون وشفافية وميض الضربات", hud: false, schema: [
-    { key: "tint_color", type: "select", en: "Tint Color", ar: "لون الضربة", choices: ["#FF3B3B", "#9161FF", "#22D3EE", "#22C55E", "#F59E0B", "#FFFFFF"] },
-    { key: "opacity", type: "range", min: 0.1, max: 0.8, step: 0.05, en: "Tint Opacity", ar: "قوة اللون" },
-    { key: "affect_armor", type: "bool", en: "Tint Armor Pieces Too", ar: "تلوين الدروع أيضاً" },
-  ]},
-  item_counter: { icon: "🍎", name: "Item Counter", desc_en: "Live inventory count of PvP consumables", desc_ar: "عداد حي للأسهم والتفاح الذهبي والبيرل", hud: true, schema: [
-    { key: "track_arrows", type: "bool", en: "Track Arrows", ar: "عدّ الأسهم" },
-    { key: "track_gapples", type: "bool", en: "Track Golden Apples", ar: "عدّ التفاح الذهبي" },
-    { key: "track_pearls", type: "bool", en: "Track Ender Pearls", ar: "عدّ الإندر بيرل" },
-    { key: "track_potions", type: "bool", en: "Track Healing Potions", ar: "عدّ جرعات العلاج" },
-  ]},
-  scoreboard: { icon: "📋", name: "Scoreboard Pro", desc_en: "Clean sidebar without red score numbers", desc_ar: "تنظيف لوحة السيرفر وإخفاء الأرقام الحمراء", hud: true, schema: [
-    { key: "hide_red_numbers", type: "bool", en: "Hide Red Numbers", ar: "إخفاء الأرقام الحمراء" },
-    { key: "compact_padding", type: "bool", en: "Compact Padding", ar: "تقليل الهوامش" },
-    { key: "bg_opacity", type: "range", min: 0, max: 0.9, step: 0.05, en: "Sidebar Opacity", ar: "شفافية اللوحة" },
-  ]},
-  bossbar: { icon: "👑", name: "Bossbar Tweaks", desc_en: "Compact resizable bossbar with custom color", desc_ar: "تخصيص شريط الزعيم أو إخفاء الشريط", hud: true, schema: [
-    { key: "hide_bar", type: "bool", en: "Text Only (Hide Bar)", ar: "إخفاء الشريط وإبقاء النص" },
-    { key: "compact_text", type: "bool", en: "Compact Font Size", ar: "تصغير حجم النص" },
-    { key: "custom_color", type: "select", en: "Bar Color", ar: "لون الشريط", choices: ["#9161FF", "#22D3EE", "#EF4444", "#22C55E"] },
-  ]},
-  zoom: { icon: "🔭", name: "Opti-Zoom", desc_en: "Smooth scroll-adjustable cinematic zoom", desc_ar: "تقريب سينمائي سلس مع تحكم بعجلة الماوس", hud: false, schema: [
-    { key: "zoom_level", type: "range", min: 2, max: 10, step: 1, en: "Zoom Magnification (x)", ar: "قوة التقريب (x)" },
-    { key: "smooth_camera", type: "bool", en: "Smooth Camera Glide", ar: "حركة كاميرا ناعمة" },
-    { key: "scroll_to_zoom", type: "bool", en: "Mouse Wheel Adjust", ar: "تعديل التقريب بالعجلة" },
-    { key: "zoom_key", type: "select", en: "Zoom Key", ar: "مفتاح التقريب", choices: ["C", "V", "ALT", "Z"] },
-  ]},
-  fullbright: { icon: "💡", name: "Fullbright", desc_en: "Zero-lag max gamma for caves & Nether", desc_ar: "إضاءة كاملة للكهوف والنذر بدون تأثير على FPS", hud: false, schema: [
-    { key: "gamma_percent", type: "range", min: 500, max: 1500, step: 100, en: "Gamma Boost %", ar: "قوة الإضاءة %" },
-    { key: "night_vision_fallback", type: "bool", en: "Night Vision Fallback", ar: "بديل الرؤية الليلية" },
-    { key: "nether_end_boost", type: "bool", en: "Boost Nether & End", ar: "تعزيز النذر والإند" },
-  ]},
-  crosshair: { icon: "🎯", name: "Custom Crosshair", desc_en: "Crisp static PvP crosshair with live preview", desc_ar: "مؤشر تصويب PvP احترافي بمعاينة فورية", hud: false, schema: [
-    { key: "style", type: "select", en: "Crosshair Style", ar: "شكل المؤشر", choices: ["plus", "dot", "circle", "t_shape"] },
-    { key: "size", type: "range", min: 4, max: 16, step: 1, en: "Size (px)", ar: "الحجم" },
-    { key: "gap", type: "range", min: 0, max: 6, step: 1, en: "Center Gap", ar: "المسافة بالمنتصف" },
-    { key: "dynamic_indicator", type: "bool", en: "Attack Cooldown Bar", ar: "مؤشر شحن الضربة" },
-  ]},
-  time_changer: { icon: "🌅", name: "Time Changer", desc_en: "Client-side sky time lock for clear visibility", desc_ar: "تثبيت وقت السماء محلياً لرؤية أوضح", hud: false, schema: [
-    { key: "preset", type: "select", en: "Time Preset", ar: "الوقت المثبت", choices: ["noon", "sunrise", "sunset", "midnight"] },
-    { key: "custom_ticks", type: "range", min: 0, max: 24000, step: 1000, en: "Custom Ticks", ar: "تخصيص Ticks" },
-  ]},
-  weather_changer: { icon: "🌤️", name: "Weather Changer", desc_en: "Disable rain & snow particles for extra FPS", desc_ar: "إيقاف المطر والثلج لرفع الفريمات والوضوح", hud: false, schema: [
-    { key: "weather", type: "select", en: "Locked Weather", ar: "حالة الطقس", choices: ["clear", "rain", "thunder"] },
-    { key: "disable_snow", type: "bool", en: "Disable Snowfall", ar: "تعطيل تساقط الثلج" },
-  ]},
-  motion_blur: { icon: "🎞️", name: "Motion Blur", desc_en: "Subtle high-FPS camera smoothness with cutoff", desc_ar: "نعومة حركة الكاميرا مع إيقاف تلقائي عند انخفاض FPS", hud: false, schema: [
-    { key: "strength", type: "range", min: 10, max: 60, step: 5, en: "Blur Strength %", ar: "قوة النعومة %" },
-    { key: "min_fps_cutoff", type: "range", min: 30, max: 144, step: 10, en: "Auto-Disable Below FPS", ar: "إيقاف تلقائي تحت FPS" },
-  ]},
-  freelook: { icon: "👁️", name: "Freelook 360°", desc_en: "360-degree camera orbit while sprinting", desc_ar: "دوران الكاميرا 360 درجة أثناء الجري", hud: false, schema: [
-    { key: "key", type: "select", en: "Hold Key", ar: "مفتاح التفعيل", choices: ["ALT", "G", "V", "MOUSE4"] },
-    { key: "invert_pitch", type: "bool", en: "Invert Vertical Look", ar: "عكس المحور الرأسي" },
-    { key: "smooth_return", type: "bool", en: "Smooth Snap-Back", ar: "عودة ناعمة للكاميرا" },
-  ]},
-  autogg: { icon: "🤝", name: "AutoGG", desc_en: "Automatically sends GG after match end", desc_ar: "إرسال GG تلقائياً بعد نهاية الجيم", hud: false, schema: [
-    { key: "message", type: "text", en: "GG Message", ar: "نص الرسالة" },
-    { key: "delay_ms", type: "range", min: 100, max: 2000, step: 100, en: "Send Delay (ms)", ar: "تأخير الإرسال (ms)" },
-    { key: "anti_spam", type: "bool", en: "Anti-Spam Guard", ar: "حماية ضد التكرار" },
-  ]},
-  waypoints: { icon: "📍", name: "Waypoints", desc_en: "Beacons for bases, portals & death point", desc_ar: "علامات ضوئية للقواعد ومكان الموت", hud: false, schema: [
-    { key: "show_death_point", type: "bool", en: "Auto Death Waypoint", ar: "علامة تلقائية لمكان الموت" },
-    { key: "show_beam", type: "bool", en: "Show Sky Beam", ar: "إظهار الشعاع الضوئي" },
-    { key: "show_distance", type: "bool", en: "Show Distance (m)", ar: "إظهار المسافة بالمتر" },
-    { key: "max_distance", type: "range", min: 250, max: 5000, step: 250, en: "Max View Distance (m)", ar: "أقصى مدى للعرض (متر)" },
-  ]},
-  chat_tweaks: { icon: "💬", name: "Chat Tweaks", desc_en: "Stack duplicates, timestamps & clean chat", desc_ar: "تجميع الرسائل المكررة وإضافة التوقيت", hud: false, schema: [
-    { key: "stack_duplicates", type: "bool", en: "Stack Spam Messages [x2]", ar: "تجميع الرسائل المكررة" },
-    { key: "show_timestamps", type: "bool", en: "Show Timestamps", ar: "إظهار توقيت الرسائل" },
-    { key: "unlimited_history", type: "bool", en: "Unlimited Scrollback", ar: "سجل محادثة غير محدود" },
-    { key: "transparent_bg", type: "bool", en: "Transparent Chat Box", ar: "خلفية شات شفافة" },
-  ]},
-  screenshot_plus: { icon: "📸", name: "Screenshot+", desc_en: "Instant clipboard copy & quick folder link", desc_ar: "نسخ فوري للحافظة ورابط سريع للمجلد", hud: false, schema: [
-    { key: "auto_copy_clipboard", type: "bool", en: "Auto Copy to Clipboard", ar: "نسخ تلقائي للحافظة" },
-    { key: "clean_chat_link", type: "bool", en: "Clean Chat Confirmation", ar: "رسالة شات مختصرة" },
-    { key: "open_folder_btn", type: "bool", en: "Show [Open Folder] Link", ar: "زر فتح المجلد مباشرة" },
-  ]},
-};
-
-function formatShiftGuiSample(id, mod) {
-  const o = mod.opts || {};
-  switch (id) {
-    case "fps": {
-      return "-- FPS";
-    }
-    case "cps":
-      return "0 | 0 CPS";
-    case "cpu_hud": return "CPU --";
-    case "playtime": return "00:00:00";
-    case "ping":
-      return o.show_ms_suffix !== false ? "28 ms" : "28";
-    case "coords": {
-      const face = o.show_facing !== false ? " (NW)" : "";
-      const chk = o.show_chunk ? " [C:8,-6]" : "";
-      return o.layout === "vertical" ? `X:142 Y:64 Z:-88${face}` : `XYZ: 142 / 64 / -88${face}${chk}`;
-    }
-    case "direction":
-      return o.style === "compact" ? (o.show_degrees ? "NW (135°)" : "NW") : (o.show_degrees ? "◀ W • NW 135° • N ▶" : "◀ W  •  NW  •  N ▶");
-    case "biome":
-      return o.show_icon !== false ? "🌲 Cherry Grove" : "Cherry Grove";
-    case "clock":
-      return "18:25";
-    case "server_ip":
-      return `${o.show_icon !== false ? "🌐 " : ""}blocksmc.com${o.show_port ? ":25565" : ""}`;
-    case "memory":
-      return "RAM --";
-    case "speedometer":
-      return o.unit === "km/h" ? "20.2 km/h" : "5.61 b/s";
-    case "day_counter":
-      return `${o.show_phase_icon !== false ? "☀️ " : ""}${o.prefix || "Day"} 128`;
-    case "keystrokes":
-      return `[W A S D]${o.show_mouse !== false ? (o.show_cps_inside !== false ? " [14|11]" : " [L|R]") : ""}${o.show_spacebar !== false ? " [━━]" : ""}`;
-    case "togglesprint":
-      return "Sprint toggle ON";
-    case "togglesneak":
-      return "Sneak toggle ON";
-    case "armor":
-      return `${o.show_held_item !== false ? "⚔ " : ""}🛡 ${o.durability_mode === "raw" ? "498" : "94%"}`;
-    case "potions":
-      return o.compact_mode ? "⚡II 01:45" : (o.show_duration !== false ? "Speed II  01:45" : "Speed II");
-    case "combo":
-      return `6 ${o.label_style || "Combo"}`;
-    case "reach":
-      return `${(2.943).toFixed(Number(o.decimals ?? 2))} blocks`;
-    case "item_counter": {
-      const parts = [];
-      if (o.track_gapples !== false) parts.push("🍎12");
-      if (o.track_arrows !== false) parts.push("🏹64");
-      if (o.track_pearls !== false) parts.push("🟣4");
-      if (o.track_potions !== false) parts.push("🧪3");
-      return parts.join(" ") || "Items";
-    }
-    case "scoreboard":
-      return o.hide_red_numbers !== false ? "Scoreboard (Clean)" : "Scoreboard 1 2 3";
-    case "bossbar":
-      return o.hide_bar ? "Ender Dragon" : "👑 ━━━━━ Ender Dragon";
-    default:
-      return SHIFT_GUI_META[id]?.name || id;
-  }
-}
-
-// Only expose features actually handled by the current overlay.
-const SHIFT_GUI_SUPPORTED = new Set([
-  "fps", "cps", "keystrokes", "clock", "memory", "cpu_hud", "playtime",
-  "togglesprint", "togglesneak", "crosshair", "fullbright", "no_bobbing",
-  "no_autojump", "no_distortion", "min_particles", "no_clouds", "no_shadows", "raw_mouse"
-]);
-const SHIFT_GUI_GAMEPLAY = new Set(["togglesprint", "togglesneak", "fullbright", "no_bobbing", "no_autojump", "no_distortion", "min_particles", "no_clouds", "no_shadows", "raw_mouse"]);
-const SHIFT_GUI_EXTRA_META = {
-  cpu_hud: ["CPU", "Processor utilization", true], playtime: ["Session", "Elapsed session time", true],
-  no_bobbing: ["No View Bobbing", "Requests steady view on next launch", false],
-  no_autojump: ["Disable Auto-Jump", "Requests auto-jump off on next launch", false],
-  no_distortion: ["Reduce Distortion", "Requests reduced distortion on next launch", false],
-  min_particles: ["Minimal Particles", "Requests minimal particles on next launch", false],
-  no_clouds: ["Disable Clouds", "Requests clouds off on next launch", false],
-  no_shadows: ["No Entity Shadows", "Requests entity shadows off on next launch", false],
-  raw_mouse: ["Raw Mouse Input", "Requests raw input on next launch", false]
-};
-for (const [id, [name, description, hud]] of Object.entries(SHIFT_GUI_EXTRA_META)) {
-  SHIFT_GUI_META[id] = {icon: "◇", name, desc_en: description, desc_ar: description, hud, schema: []};
-}
-const SHIFT_GUI_DESCRIPTIONS = {
-  fps: "Frame rate from game telemetry", cps: "Mouse clicks per second; input permissions may be required",
-  keystrokes: "WASD and mouse input; input permissions may be required",
-  clock: "Local system time", memory: "Java heap usage", crosshair: "Fixed overlay reticle",
-  togglesprint: "Requests Minecraft toggle sprint on next launch; badge is not live player state",
-  togglesneak: "Requests Minecraft toggle sneak on next launch; badge is not live player state",
-  fullbright: "Requests higher gamma on next launch; version dependent"
-};
-for (const [id, description] of Object.entries(SHIFT_GUI_DESCRIPTIONS)) {
-  Object.assign(SHIFT_GUI_META[id], {desc_en: description, desc_ar: description, schema: []});
-}
-const SHIFT_GUI_PRESETS = {
-  pvp_pro: ["fps", "cps", "keystrokes"],
-  smp_clean: ["fps", "clock", "playtime"],
-  ultra_fps: ["fps"],
-  full_hud: ["fps", "cps", "keystrokes", "clock", "memory", "cpu_hud", "playtime"]
-};
-
-let shiftGuiState = null;
-let shiftGuiCategory = "all";
-let shiftGuiEditHud = true;
-let shiftGuiEnabledOnly = false;
-let activeConfigModuleId = null;
-let _sgSaveTimer = null;
-let _sgSaveQueue = Promise.resolve();
-
-function saveShiftGuiDebounced(_immediate = false) {
-  // Shift GUI is locked/disabled in Obsidian Client v2.4 FPS release.
-}
-
-async function loadShiftGuiStudio() {
-  shiftGuiState = null;
-}
-
-function openShiftGuiModuleModal(id) {
-  const mod = shiftGuiState?.modules?.[id], meta = SHIFT_GUI_META[id];
-  if (!mod || !meta || !SHIFT_GUI_SUPPORTED.has(id)) return;
-  activeConfigModuleId = id;
-  if ($("sg-modal-icon")) $("sg-modal-icon").textContent = meta.icon;
-  if ($("sg-modal-title")) $("sg-modal-title").textContent = meta.name;
-  if ($("sg-modal-desc")) $("sg-modal-desc").textContent = meta.desc_en;
-  const body = $("sg-modal-body");
-  if (!body) return;
-  body.replaceChildren();
-  if (meta.hud && id !== "crosshair") {
-    const scale = document.createElement("label");
-    scale.className = "sg-opt-row";
-    scale.textContent = "Scale";
-    const input = document.createElement("input");
-    input.type = "range"; input.min = "0.75"; input.max = "1.5"; input.step = "0.05";
-    input.value = String(mod.scale ?? 1);
-    input.addEventListener("input", () => { mod.scale = Number(input.value); renderShiftGuiStudio(); saveShiftGuiDebounced(); });
-    scale.appendChild(input); body.appendChild(scale);
-    if (id !== "keystrokes") {
-      const label = document.createElement("label"); label.className = "sg-opt-row"; label.textContent = "Background";
-      const checkbox = document.createElement("input"); checkbox.type = "checkbox"; checkbox.checked = mod.bg !== false;
-      checkbox.addEventListener("change", () => { mod.bg = checkbox.checked; renderShiftGuiStudio(); saveShiftGuiDebounced(); });
-      label.appendChild(checkbox); body.appendChild(label);
-    }
-  } else {
-    body.textContent = SHIFT_GUI_GAMEPLAY.has(id) ? "Applied at next game launch; support depends on your Minecraft version." : "No extra options are available.";
-  }
-  if ($("sg-module-modal")) $("sg-module-modal").style.display = "flex";
-}
-
-function renderShiftGuiStudio() {
-  const grid = $("shiftgui-modules-grid");
-  const stage = $("shiftgui-hud-stage");
-  const wrap = $("shiftgui-hud-wrap");
-  if (!grid || !stage || !shiftGuiState || !shiftGuiState.modules) return;
-  if (wrap) wrap.style.display = shiftGuiEditHud ? "block" : "none";
-
-  const lang = state.config?.language === "ar" ? "ar" : "en";
-  const query = ($("shiftgui-search")?.value || "").trim().toLowerCase();
-  const accent = shiftGuiState.accent_color || "#9161FF";
-  const bgOpacity = Number(shiftGuiState.bg_opacity ?? 0.78);
-  const globalShadow = shiftGuiState.text_shadow !== false;
-  const globalChroma = Boolean(shiftGuiState.global_chroma);
-  const snapGrid = shiftGuiState.snap_grid !== false;
-
-  // Live Crosshair preview on HUD stage
-  const chEl = stage.querySelector(".hud-crosshair");
-  const chMod = shiftGuiState.modules.crosshair;
-  if (chEl && chMod) {
-    const st = chMod.opts?.style || "plus";
-    chEl.textContent = st === "dot" ? "•" : (st === "circle" ? "◎" : (st === "t_shape" ? "⊤" : "+"));
-    chEl.style.fontSize = `${Math.max(12, Number(chMod.opts?.size || 8) * 2)}px`;
-    chEl.style.color = chMod.enabled ? accent : "rgba(255,255,255,0.85)";
-  }
-
-  // Sync top controls
-  const supportedModules = Object.entries(shiftGuiState.modules).filter(([id]) => SHIFT_GUI_SUPPORTED.has(id));
-  const totalCount = supportedModules.length;
-  const onCount = supportedModules.filter(([, m]) => m.enabled).length;
-  if ($("shiftgui-active-count")) $("shiftgui-active-count").textContent = `${onCount} / ${totalCount} ON`;
-  if ($("sg-global-chroma")) $("sg-global-chroma").checked = globalChroma;
-  if ($("sg-global-snap")) $("sg-global-snap").checked = snapGrid;
-  if ($("sg-global-opacity")) $("sg-global-opacity").value = String(bgOpacity);
-  if ($("shiftgui-menukey")) {
-    $("shiftgui-menukey").value = `${shiftGuiState.menu_key || "RSHIFT"}:${shiftGuiState.menu_key_code || 344}`;
-  }
-  document.querySelectorAll("[data-sg-color]").forEach((dot) => {
-    dot.classList.toggle("active", dot.getAttribute("data-sg-color")?.toLowerCase() === accent.toLowerCase());
-  });
-  document.querySelectorAll("[data-sg-preset]").forEach((btn) => {
-    btn.classList.toggle("active", btn.getAttribute("data-sg-preset") === (shiftGuiState.active_preset || "pvp_pro"));
-  });
-
-  // Render draggable HUD widgets on live stage
-  stage.querySelectorAll(".hud-drag-chip").forEach((el) => el.remove());
-  Object.entries(shiftGuiState.modules).forEach(([id, mod]) => {
-    const meta = SHIFT_GUI_META[id];
-    if (!SHIFT_GUI_SUPPORTED.has(id) || !meta || !meta.hud || !mod.enabled || id === "crosshair") return;
-    const chip = document.createElement("div");
-    const useChroma = globalChroma || Boolean(mod.chroma);
-    const useShadow = false;
-    const useBg = mod.bg !== false;
-    chip.className = `hud-drag-chip${useBg ? "" : " no-bg"}${useShadow ? " with-shadow" : ""}${useChroma ? " chroma" : ""}`;
-    chip.textContent = formatShiftGuiSample(id, mod);
-    if (useBg) chip.style.background = `rgba(12, 14, 22, ${bgOpacity.toFixed(2)})`;
-    if (!useChroma) chip.style.borderColor = accent;
-    chip.style.left = `${Math.max(1, Math.min(86, Number(mod.x || 2)))}%`;
-    chip.style.top = `${Math.max(2, Math.min(86, Number(mod.y || 3)))}%`;
-    chip.style.transform = `scale(${Number(mod.scale || 1).toFixed(2)})`;
-    chip.title = `${meta.name} (Double-click for details)`;
-
-    chip.addEventListener("dblclick", () => openShiftGuiModuleModal(id));
-    chip.addEventListener("mousedown", (ev) => {
-      ev.preventDefault();
-      const rect = stage.getBoundingClientRect();
-      const onMove = (mv) => {
-        let nx = ((mv.clientX - rect.left) / rect.width) * 100 - 4;
-        let ny = ((mv.clientY - rect.top) / rect.height) * 100 - 4;
-        if (snapGrid) {
-          nx = Math.round(nx / 2) * 2;
-          ny = Math.round(ny / 2) * 2;
-        }
-        if (Math.abs(nx - 46) < 3) nx = 46;
-        if (Math.abs(ny - 46) < 3) ny = 46;
-        nx = Math.max(1, Math.min(86, Math.round(nx)));
-        ny = Math.max(2, Math.min(86, Math.round(ny)));
-        mod.x = nx;
-        mod.y = ny;
-        chip.style.left = `${nx}%`;
-        chip.style.top = `${ny}%`;
-        if ($("shiftgui-drag-coords")) $("shiftgui-drag-coords").textContent = `${meta.name} • X:${nx}% Y:${ny}%`;
-      };
-      const onUp = async () => {
-        window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", onUp);
-        saveShiftGuiDebounced(true);
-      };
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", onUp);
-    });
-    stage.appendChild(chip);
-  });
-
-  // Update live counts inside category buttons
-  const catCounts = { all: 0, hud: 0, pvp: 0, visuals: 0, utility: 0 };
-  supportedModules.forEach(([, m]) => {
-    catCounts.all += 1;
-    if (catCounts[m.category] !== undefined) catCounts[m.category] += 1;
-  });
-  document.querySelectorAll("[data-sg-cat]").forEach((btn) => {
-    const c = btn.getAttribute("data-sg-cat");
-    if (c && catCounts[c] !== undefined) {
-      let badge = btn.querySelector(".sg-cat-count");
-      if (!badge) {
-        badge = document.createElement("span");
-        badge.className = "sg-cat-count";
-        btn.appendChild(badge);
-      }
-      badge.textContent = `(${catCounts[c]})`;
-    }
-  });
-
-  // Only render modules implemented by the overlay.
-  grid.replaceChildren();
-  const frag = document.createDocumentFragment();
-  supportedModules.forEach(([id, mod]) => {
-    const meta = SHIFT_GUI_META[id];
-    if (!meta) return;
-    if (shiftGuiEnabledOnly && !mod.enabled) return;
-    if (shiftGuiCategory !== "all" && mod.category !== shiftGuiCategory) return;
-    const title = meta.name;
-    const desc = lang === "ar" ? meta.desc_ar : meta.desc_en;
-    if (query && !title.toLowerCase().includes(query) && !desc.toLowerCase().includes(query) && !mod.category.includes(query)) return;
-
-    const card = document.createElement("div");
-    card.className = `shiftgui-card${mod.enabled ? " enabled" : ""}`;
-    card.innerHTML = `
-      <div class="shiftgui-card-icon">${meta.icon}</div>
-      <div class="shiftgui-card-title">${title}</div>
-      <div class="shiftgui-card-desc">${desc}</div>
-      <button class="lunar-toggle-btn ${mod.enabled ? "is-on" : "is-off"}" data-sg-toggle="${id}">${mod.enabled ? "ENABLED" : "DISABLED"}</button>
-      <button class="lunar-opts-btn" data-sg-cfg="${id}">DETAILS</button>
-    `;
-    card.querySelector(`[data-sg-toggle="${id}"]`)?.addEventListener("click", () => {
-      mod.enabled = !Boolean(mod.enabled);
-      renderShiftGuiStudio();
-      saveShiftGuiDebounced();
-    });
-    card.querySelector(`[data-sg-scale="${id}"]`)?.addEventListener("change", async (e) => {
-      mod.scale = Number(e.target.value || 1.0);
-      renderShiftGuiStudio();
-      saveShiftGuiDebounced();
-    });
-    card.querySelector(`[data-sg-bg="${id}"]`)?.addEventListener("click", async () => {
-      mod.bg = !(mod.bg !== false);
-      renderShiftGuiStudio();
-      saveShiftGuiDebounced();
-    });
-    card.querySelector(`[data-sg-rgb="${id}"]`)?.addEventListener("click", async () => {
-      mod.chroma = !Boolean(mod.chroma);
-      renderShiftGuiStudio();
-      saveShiftGuiDebounced();
-    });
-    card.querySelector(`[data-sg-cfg="${id}"]`)?.addEventListener("click", () => openShiftGuiModuleModal(id));
-    frag.appendChild(card);
-  });
-  grid.appendChild(frag);
-}
-
-function wireShiftGuiEvents() {
-  $("btn-sg-modal-close")?.addEventListener("click", () => { if ($("sg-module-modal")) $("sg-module-modal").style.display = "none"; });
-  $("btn-sg-modal-done")?.addEventListener("click", () => { if ($("sg-module-modal")) $("sg-module-modal").style.display = "none"; });
-  $("sg-module-modal")?.addEventListener("click", (e) => { if (e.target === $("sg-module-modal")) $("sg-module-modal").style.display = "none"; });
-  $("shiftgui-search")?.addEventListener("input", () => renderShiftGuiStudio());
-  $("sg-filter-enabled")?.addEventListener("change", (e) => {
-    shiftGuiEnabledOnly = Boolean(e.target.checked);
-    renderShiftGuiStudio();
-  });
-  document.querySelectorAll("[data-sg-cat]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll("[data-sg-cat]").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      shiftGuiCategory = btn.getAttribute("data-sg-cat") || "all";
-      renderShiftGuiStudio();
-    });
-  });
-  document.querySelectorAll("[data-sg-preset]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (!shiftGuiState?.modules) return;
-      const preset = btn.getAttribute("data-sg-preset") || "pvp_pro";
-      const enabledList = new Set(SHIFT_GUI_PRESETS[preset] || []);
-      shiftGuiState.active_preset = preset;
-      Object.entries(shiftGuiState.modules).forEach(([id, mod]) => { if (SHIFT_GUI_SUPPORTED.has(id)) mod.enabled = enabledList.has(id); });
-      renderShiftGuiStudio();
-      saveShiftGuiDebounced();
-    });
-  });
-  document.querySelectorAll("[data-sg-color]").forEach((dot) => {
-    dot.addEventListener("click", async () => {
-      if (!shiftGuiState) return;
-      shiftGuiState.accent_color = dot.getAttribute("data-sg-color") || "#9161FF";
-      renderShiftGuiStudio();
-      saveShiftGuiDebounced();
-    });
-  });
-  $("sg-global-chroma")?.addEventListener("change", async (e) => {
-    if (!shiftGuiState) return;
-    shiftGuiState.global_chroma = Boolean(e.target.checked);
-    renderShiftGuiStudio();
-    saveShiftGuiDebounced();
-  });
-  $("sg-global-snap")?.addEventListener("change", async (e) => {
-    if (!shiftGuiState) return;
-    shiftGuiState.snap_grid = Boolean(e.target.checked);
-    renderShiftGuiStudio();
-    saveShiftGuiDebounced();
-  });
-  $("sg-global-opacity")?.addEventListener("input", async (e) => {
-    if (!shiftGuiState) return;
-    shiftGuiState.bg_opacity = Number(e.target.value || 0.78);
-    renderShiftGuiStudio();
-    saveShiftGuiDebounced();
-  });
-  $("shiftgui-menukey")?.addEventListener("change", async (e) => {
-    if (!shiftGuiState) return;
-    const [k, code] = String(e.target.value || "RSHIFT:344").split(":");
-    shiftGuiState.menu_key = k;
-    shiftGuiState.menu_key_code = Number(code || 344);
-    renderShiftGuiStudio();
-    saveShiftGuiDebounced();
-  });
-  $("btn-shiftgui-edit-hud")?.addEventListener("click", () => {
-    shiftGuiEditHud = !shiftGuiEditHud;
-    renderShiftGuiStudio();
-  });
-  $("btn-shiftgui-enable-all")?.addEventListener("click", async () => {
-    if (!shiftGuiState?.modules) return;
-    Object.entries(shiftGuiState.modules).forEach(([id, m]) => { if (SHIFT_GUI_SUPPORTED.has(id) && !SHIFT_GUI_GAMEPLAY.has(id)) m.enabled = true; });
-    renderShiftGuiStudio();
-    saveShiftGuiDebounced();
-  });
-  $("btn-shiftgui-disable-all")?.addEventListener("click", async () => {
-    if (!shiftGuiState?.modules) return;
-    Object.entries(shiftGuiState.modules).forEach(([id, m]) => { if (SHIFT_GUI_SUPPORTED.has(id)) m.enabled = false; });
-    renderShiftGuiStudio();
-    saveShiftGuiDebounced();
-  });
-  $("btn-shiftgui-reset")?.addEventListener("click", async () => {
-    if (!shiftGuiState?.modules) return;
-    const defaults = {
-      fps: [2, 3], cps: [2, 11], ping: [2, 19], coords: [2, 27], direction: [40, 3],
-      biome: [2, 35], clock: [85, 18], server_ip: [2, 43], memory: [82, 26],
-      speedometer: [2, 51], day_counter: [2, 59], keystrokes: [80, 3],
-      togglesprint: [2, 87], togglesneak: [2, 79], armor: [84, 72], potions: [81, 40],
-      combo: [2, 67], reach: [2, 75], item_counter: [68, 84], scoreboard: [82, 54], bossbar: [38, 11],
-    };
-    Object.entries(defaults).forEach(([k, [x, y]]) => {
-      if (shiftGuiState.modules[k]) {
-        shiftGuiState.modules[k].x = x;
-        shiftGuiState.modules[k].y = y;
-        shiftGuiState.modules[k].scale = 1.0;
-      }
-    });
-    renderShiftGuiStudio();
-    saveShiftGuiDebounced();
-  });
-}
+// (Startup trigger runs at bottom of ui/app.js after all declarations)
 
 
-// --- v2.4 Discord RPC & GitHub Self-Updater ---
+// --- Discord RPC & GitHub Self-Updater ---
 let __pendingUpdateAsset = null;
 
 async function syncDiscordRpcSettings() {
@@ -4555,14 +4235,6 @@ async function syncDiscordRpcSettings() {
 }
 
 async function initDiscordRpcAndUpdaterUI() {
-  try {
-    const rpcStatus = await api()?.get_discord_rpc_status?.();
-    if (rpcStatus) {
-      if ($("cfg-discord-rpc")) $("cfg-discord-rpc").checked = rpcStatus.enabled !== false;
-      if ($("cfg-discord-rpc-server")) $("cfg-discord-rpc-server").checked = rpcStatus.show_server !== false;
-    }
-  } catch (_) {}
-
   $("cfg-discord-rpc")?.addEventListener("change", syncDiscordRpcSettings);
   $("cfg-discord-rpc-server")?.addEventListener("change", syncDiscordRpcSettings);
 
@@ -4606,7 +4278,7 @@ async function initDiscordRpcAndUpdaterUI() {
     try {
       const res = await api().apply_launcher_update(__pendingUpdateAsset.url, __pendingUpdateAsset.name, __pendingUpdateAsset.sha256);
       if (res?.ok) {
-        if (statusEl) statusEl.textContent = res.message || "Update downloaded safely! Restart Obsidian Client to finish.";
+        if (statusEl) statusEl.textContent = res.message || "Update downloaded safely! Restart Astren Client to finish.";
       } else {
         if (statusEl) statusEl.textContent = `Update failed: ${res?.error || "Unknown error"}`;
       }
@@ -4614,28 +4286,35 @@ async function initDiscordRpcAndUpdaterUI() {
       if (applyBtn) applyBtn.disabled = false;
     }
   });
+
+  try {
+    const rpcStatus = await api()?.get_discord_rpc_status?.();
+    if (rpcStatus) {
+      if ($("cfg-discord-rpc")) $("cfg-discord-rpc").checked = rpcStatus.enabled !== false;
+      if ($("cfg-discord-rpc-server")) $("cfg-discord-rpc-server").checked = rpcStatus.show_server !== false;
+    }
+  } catch (_) {}
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  setTimeout(initDiscordRpcAndUpdaterUI, 250);
 });
 
 
 /* ==========================================================================
-   v2.4 Global Fixed-Position Sidebar Tooltip Portal (Zero Clipping / Topmost)
+   Global Fixed-Position Sidebar Tooltip Portal (Zero Clipping / Topmost)
    ========================================================================== */
 function wireRailTooltipPortal() {
-  const tip = $("obsidian-rail-tooltip");
-  const rail = $("obsidian-rail");
+  const tip = $("astren-rail-tooltip");
+  const rail = $("astren-rail");
   if (!tip || !rail) return;
 
   const hideTip = () => {
-    tip.classList.remove("visible");
+    tip.classList.remove("show");
     tip.setAttribute("aria-hidden", "true");
   };
 
   const showTip = (btn) => {
-    if (!rail.classList.contains("collapsed")) {
+    if (rail.classList.contains("expanded")) {
       hideTip();
       return;
     }
@@ -4653,7 +4332,7 @@ function wireRailTooltipPortal() {
       tip.style.right = "auto";
       tip.style.left = `${Math.round(rect.right + 12)}px`;
     }
-    tip.classList.add("visible");
+    tip.classList.add("show");
     tip.setAttribute("aria-hidden", "false");
   };
 
@@ -4667,17 +4346,17 @@ function wireRailTooltipPortal() {
     btn.addEventListener("click", hideTip);
   });
 
-  rail.addEventListener("scroll", hideTip, true);
-  window.addEventListener("resize", hideTip);
+  rail.addEventListener("scroll", hideTip, { capture: true, passive: true });
+  window.addEventListener("resize", hideTip, { passive: true });
 }
 
-// v2.4 Zero-GPU-Overhead Sleep Mode when window is minimized/hidden
+// Zero-GPU-Overhead Sleep Mode when window is minimized/hidden
 document.addEventListener("visibilitychange", () => {
   document.documentElement.dataset.windowHidden = document.hidden ? "true" : "false";
 });
 
 function updateLiveServerBadge(server) {
-  let pill = document.getElementById("obsidian-live-server-pill");
+  let pill = document.getElementById("astren-live-server-pill");
   const clean = String(server || "").trim();
   if (!clean) {
     if (pill) pill.remove();
@@ -4687,12 +4366,67 @@ function updateLiveServerBadge(server) {
   if (!host) return;
   if (!pill) {
     pill = document.createElement("span");
-    pill.id = "obsidian-live-server-pill";
+    pill.id = "astren-live-server-pill";
     pill.className = "live-server-pill";
     host.prepend(pill);
   }
   pill.textContent = clean;
   pill.title = clean;
+}
+
+function formatAstrenPresetName(rawPreset) {
+  const key = String(rawPreset || "astren_cloor").toLowerCase().trim();
+  const map = {
+    astren_cloor: "Astren Cloor",
+    astren_lokey: "Astren Lokey",
+    astren_ultra: "Astren Ultra",
+    astren_mini: "Astren Mini",
+    astren_lite: "Astren Lite",
+    obsidian_ultra: "Astren Ultra",
+    obsidian_mini: "Astren Mini",
+    obsidian_lite: "Astren Lite",
+    hyperdrive: "Astren Hyperdrive",
+    zgc: "Generational ZGC",
+    aikar: "Aikar G1GC",
+    extreme_fps: "Extreme FPS",
+    fps: "Balanced FPS",
+    balanced: "Balanced",
+    low_ram: "Low-RAM Safe",
+  };
+  return map[key] || String(rawPreset || "Astren Ultra").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+}
+
+function setUltraPerfModalStatus(mode) {
+  const pill = $("up-modal-status-pill");
+  if (!pill) return;
+  const isAr = state.config?.language === "ar";
+  pill.classList.remove("is-active", "is-running");
+  if (mode === "running") {
+    pill.classList.add("is-running");
+    pill.textContent = isAr ? "جاري المعايرة..." : "CALIBRATING";
+  } else if (mode === "active") {
+    pill.classList.add("is-active");
+    pill.textContent = isAr ? "مُفعّل" : "ACTIVE";
+  } else {
+    pill.textContent = isAr ? "جاهز" : "STANDBY";
+  }
+}
+
+function updateUltraPerfPipelineSteps(percent) {
+  const steps = document.querySelectorAll("#ultra-perf-steps .up-step-card");
+  if (!steps.length) return;
+  const p = Number(percent || 0);
+  const thresholds = [0, 25, 55, 85];
+  steps.forEach((card, idx) => {
+    card.classList.remove("is-active", "is-done");
+    if (p <= 0) return;
+    const nextT = thresholds[idx + 1] ?? 100;
+    if (p >= nextT) {
+      card.classList.add("is-done");
+    } else if (p >= thresholds[idx]) {
+      card.classList.add("is-active");
+    }
+  });
 }
 
 function syncUltraPerfButton(enabled) {
@@ -4703,6 +4437,7 @@ function syncUltraPerfButton(enabled) {
   if (label) {
     label.textContent = enabled ? "ULTRA-PERF ON" : "ULTRA-PERF";
   }
+  setUltraPerfModalStatus(enabled ? "active" : "standby");
 }
 
 function renderUltraPerfReport(report) {
@@ -4717,47 +4452,148 @@ function renderUltraPerfReport(report) {
   const ap = report.applied || {};
   const sc = report.scores || {};
   const ver = report.verification || {};
-  const verLabel = ver.passed ? `✓ Verified (${ver.total_checks || 0}/${ver.total_checks || 0})` : "Checked";
+  const isAr = state.config?.language === "ar";
+  const composite = Math.max(0, Math.min(100, Math.round(Number(sc.composite || 0))));
+  const tierLabel = String(report.tier || "mid").toUpperCase();
+  const bottleneck = String(report.primary_bottleneck || "balanced").replace(/_/g, " ").toUpperCase();
+  const verLabel = ver.passed ? `Verified (${ver.total_checks || 0}/${ver.total_checks || 0})` : "Checked";
+  const winnerPretty = formatAstrenPresetName(ap.jvm_preset || "astren_cloor");
+
+  // SVG circular score gauge geometry (r=34 -> circumference ~ 213.63)
+  const radius = 34;
+  const circ = 2 * Math.PI * radius;
+  const dashOffset = (circ * (1 - composite / 100)).toFixed(2);
+  const ringColor = composite >= 75 ? "#C8F560" : (composite >= 45 ? "#F59E0B" : "#38BDF8");
+
+  // 3-day freshness shield countdown
+  const calAt = Number(report.calibrated_at || 0);
+  const ageDays = calAt > 0 ? Math.max(0, (Date.now() / 1000 - calAt) / 86400) : 99;
+  const remDays = Math.max(0, 3.0 - ageDays);
+  const shieldText = remDays > 0
+    ? (isAr ? `محمي ${remDays.toFixed(1)} يوم` : `Shield ${remDays.toFixed(1)}d`)
+    : (isAr ? "يُنصح بالتحديث" : "Refresh Recommended");
+  const shieldCls = remDays > 0 ? "fresh" : "stale";
+
+  // Hardware sub-score micro-bars
+  const subScores = [
+    [isAr ? "المعالج" : "CPU", sc.cpu],
+    [isAr ? "الكرت" : "GPU", sc.gpu],
+    [isAr ? "الرام" : "RAM", sc.ram],
+    [isAr ? "القرص" : "DISK", sc.storage],
+  ].filter(([, val]) => val != null && !Number.isNaN(Number(val)));
+
+  const subBarsHtml = subScores.length
+    ? `<div class="up-subscores-grid">
+        ${subScores.map(([lbl, val]) => {
+          const v = Math.max(0, Math.min(100, Math.round(Number(val))));
+          return `<div class="up-subscore-item">
+            <div class="up-subscore-head"><span>${escapeHtml(lbl)}</span><strong class="mono">${v}</strong></div>
+            <div class="up-subscore-track"><div class="up-subscore-fill" style="width:${v}%"></div></div>
+          </div>`;
+        }).join("")}
+      </div>`
+    : "";
+
+  const heroHtml = `
+    <div class="up-hero-banner up-hero-v2" style="grid-column:1/-1">
+      <div class="up-hero-score-wrap">
+        <div class="up-ring-gauge" aria-label="Score ${composite} of 100">
+          <svg viewBox="0 0 84 84" width="84" height="84">
+            <circle class="up-ring-bg" cx="42" cy="42" r="${radius}"></circle>
+            <circle class="up-ring-fg" cx="42" cy="42" r="${radius}" stroke="${ringColor}" stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${dashOffset}"></circle>
+          </svg>
+          <div class="up-ring-center">
+            <span class="up-ring-val mono">${composite}</span>
+            <span class="up-ring-cap">/100</span>
+          </div>
+        </div>
+        <div class="up-hero-meta">
+          <div class="up-hero-title-row">
+            <span class="up-tier-chip">${escapeHtml(tierLabel)} TIER</span>
+            <span class="up-winner-chip">${escapeHtml(winnerPretty)}</span>
+            <span class="up-shield-chip ${shieldCls}">${escapeHtml(shieldText)}</span>
+          </div>
+          <div class="up-hero-sub">
+            ${escapeHtml(isAr ? "عنق الزجاجة الأساسي" : "Primary Bottleneck")}: <strong>${escapeHtml(bottleneck)}</strong>
+            · ${escapeHtml(isAr ? "فحص الأمان" : "Audit")}: <strong>${escapeHtml(verLabel)}</strong>
+          </div>
+          ${subBarsHtml}
+        </div>
+      </div>
+    </div>`;
+
   const wb = ap.winning_gc_benchmark || null;
   const gcSummary = wb
-    ? `${ap.jvm_preset || "obsidian_ultra"} · ${wb.max_pause_ms}ms max · ${Math.round(wb.ops_per_sec || 0).toLocaleString()} ops/s`
-    : `${ap.jvm_preset || "obsidian_ultra"} (${ap.jvm_flags_count || 0} flags)`;
-  const javaLabel = `${ap.java_detected_version || "Auto"} · ${ap.jvm_flags_verified ? "JDK Verified ✓" : "Checked"}`;
+    ? `${winnerPretty} · ${wb.max_pause_ms}ms max · ${Math.round(wb.ops_per_sec || 0).toLocaleString()} ops/s`
+    : `${winnerPretty} (${ap.jvm_flags_count || 0} flags)`;
+  const javaLabel = `${ap.java_detected_version || "Auto"} · ${ap.jvm_flags_verified ? "JDK Verified" : "Checked"}`;
   const storageLabel = `${hw.storage_is_ssd ? "SSD" : "HDD"} · ${(hw.storage_random_4k_iops || 0).toLocaleString()} 4K IOPS`;
-  const thermalLabel = `${ap.chunk_builder_threads || 2} chunk T · ${hw.thermal_drop_pct || 0}% thermal drop`;
+  const thermalLabel = `${ap.chunk_builder_threads || 2} chunk T · ${hw.thermal_drop_pct || 0}% drop`;
+
   const items = [
-    ["Tier / Score", `${String(report.tier || "mid").toUpperCase()} (${sc.composite || 0}/100)`],
-    ["Bottleneck", `${String(report.primary_bottleneck || "balanced").replace(/_/g, " ").toUpperCase()}`],
-    ["Java Runtime", javaLabel],
-    ["GC Winner", gcSummary],
-    ["RAM / Threads", `${ap.ram_max_mb || 4096} MB · ${thermalLabel}`],
-    ["GPU / Display", `${hw.gpu_name || "Detected"} · ${hw.display_hz || 60}Hz`],
-    ["Storage / Render", `${storageLabel} · ${ap.render_distance || 8}/${ap.simulation_distance || 6} ch`],
-    ["Zero-Crash Audit", `${verLabel} · ${(ap.quarantined_mods || []).length + (ap.cleaned_duplicate_mods || []).length} cleaned`],
+    ["JAVA", isAr ? "بيئة الجافا" : "Java Runtime", javaLabel],
+    ["GC", isAr ? "محرك الـ GC الفائز" : "Winning Engine", gcSummary],
+    ["RAM", isAr ? "الرام والأنوية" : "RAM & Threads", `${ap.ram_max_mb || 4096} MB · ${thermalLabel}`],
+    ["GPU", isAr ? "كرت الشاشة" : "GPU & Display", `${hw.gpu_name || "Detected"} · ${hw.display_hz || 60}Hz`],
+    ["IO", isAr ? "التخزين والرندر" : "Storage & Render", `${storageLabel} · ${ap.render_distance || 8}/${ap.simulation_distance || 6} ch`],
+    ["SAFE", isAr ? "فحص الأمان" : "Zero-Crash Audit", `${verLabel} · ${(ap.quarantined_mods || []).length + (ap.cleaned_duplicate_mods || []).length} cleaned`],
   ];
-  const gcRows = Array.isArray(ap.gc_benchmarks) && ap.gc_benchmarks.length
-    ? `<div class="ultra-perf-stat ultra-perf-gc-wrap" style="grid-column:1/-1">
-         <span class="muted">Live JVM GC Benchmark Comparison</span>
-         <div class="ultra-perf-gc-table">
-           ${ap.gc_benchmarks.map(b => {
-             const g = b.gc_benchmark || {};
-             const isWin = b.preset === ap.jvm_preset;
-             return `<div class="ultra-perf-gc-row ${isWin ? "winner" : ""}">
-               <span>${escapeHtml(b.preset)}${isWin ? " ★" : ""}</span>
-               <span>${g.ops_per_sec ? Math.round(g.ops_per_sec).toLocaleString() + " ops/s" : "n/a"}</span>
-               <span>p99: ${g.p99_ms != null ? g.p99_ms + "ms" : "-"}</span>
-               <span>max: ${g.max_pause_ms != null ? g.max_pause_ms + "ms" : "-"}</span>
+
+  // Unified single ranked GC leaderboard with clean Astren preset labels
+  const rawBench = (Array.isArray(report.benchmark_table) && report.benchmark_table.length)
+    ? report.benchmark_table
+    : (Array.isArray(ap.gc_benchmarks) ? ap.gc_benchmarks.map(b => ({
+        preset: b.preset,
+        winner: b.preset === ap.jvm_preset,
+        ops_per_sec: b.gc_benchmark?.ops_per_sec || 0,
+        p99_ms: b.gc_benchmark?.p99_ms,
+        max_pause_ms: b.gc_benchmark?.max_pause_ms,
+        score: b.empirical_score || 0,
+      })) : []);
+  const sortedBench = [...rawBench].filter(r => r && r.preset).sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
+  const maxOps = Math.max(1, ...sortedBench.map(r => Number(r.ops_per_sec || 0)));
+
+  const benchHtml = sortedBench.length
+    ? `<div class="up-leaderboard up-arena-card" style="grid-column:1/-1">
+         <div class="up-lb-header">
+           <span>${escapeHtml(isAr ? "حلبة اختبار محركات الـ GC الحية (متوسط 3 جولات)" : "Live JDK GC Arena (3-Pass Median)")}</span>
+           <span class="up-arena-count mono">${sortedBench.length} ${escapeHtml(isAr ? "أوضاع" : "engines")}</span>
+         </div>
+         <div class="up-lb-rows">
+           ${sortedBench.map((r, idx) => {
+             const isWin = Boolean(r.winner || r.preset === ap.jvm_preset);
+             const opsVal = Number(r.ops_per_sec || 0);
+             const barW = Math.max(10, Math.round((opsVal / maxOps) * 100));
+             const pause = r.max_pause_ms != null ? `${Number(r.max_pause_ms).toFixed(2)}ms` : "—";
+             const opsTxt = opsVal > 0 ? `${Math.round(opsVal).toLocaleString()} ops/s` : "—";
+             const scTxt = Number(r.score || 0).toFixed(1);
+             const pretty = formatAstrenPresetName(r.preset);
+             return `<div class="up-lb-row ${isWin ? "winner" : ""}">
+               <div class="up-lb-top">
+                 <span class="up-lb-name">
+                   <span class="up-rank-pill mono">#${idx + 1}</span>
+                   ${escapeHtml(pretty)}
+                   ${isWin ? ' <span class="up-win-tag">WINNER</span>' : ""}
+                 </span>
+                 <span class="up-lb-metrics mono">${escapeHtml(opsTxt)} · max ${escapeHtml(pause)} · <strong>${escapeHtml(scTxt)}</strong></span>
+               </div>
+               <div class="up-lb-bar"><div class="up-lb-bar-fill" style="width:${barW}%"></div></div>
              </div>`;
            }).join("")}
          </div>
        </div>`
     : "";
+
   const recs = Array.isArray(report.recommendations) && report.recommendations.length
-    ? `<div class="ultra-perf-stat" style="grid-column:1/-1"><span class="muted">Smart Insights</span><strong>${report.recommendations.map(r => escapeHtml(r)).join(" · ")}</strong></div>`
+    ? `<div class="up-insights-card" style="grid-column:1/-1">
+         <div class="up-insights-head">${escapeHtml(isAr ? "توصيات Astren الذكية" : "Astren Smart Insights")}</div>
+         <div class="up-insights-list">${report.recommendations.map(r => `<span class="up-insight-pill">${escapeHtml(r)}</span>`).join("")}</div>
+       </div>`
     : "";
-  grid.innerHTML = items
-    .map(([k, v]) => `<div class="ultra-perf-stat"><span class="muted">${escapeHtml(k)}</span><strong>${escapeHtml(v)}</strong></div>`)
-    .join("") + gcRows + recs;
+
+  grid.innerHTML = heroHtml + items
+    .map(([tag, k, v]) => `<div class="ultra-perf-stat up-metric-card"><div class="up-metric-head"><span class="up-metric-tag mono">${escapeHtml(tag)}</span><span class="muted">${escapeHtml(k)}</span></div><strong>${escapeHtml(v)}</strong></div>`)
+    .join("") + benchHtml + recs;
   grid.classList.remove("hidden");
 }
 
@@ -4773,6 +4609,8 @@ function renderUltraPerfProgress(payload) {
   if (pct) pct.textContent = `${p}%`;
   if (fill) fill.style.width = `${p}%`;
   if (detail) detail.textContent = payload.detail || "";
+  setUltraPerfModalStatus("running");
+  updateUltraPerfPipelineSteps(p);
 }
 
 function handleUltraPerfDone(payload) {
@@ -4782,10 +4620,12 @@ function handleUltraPerfDone(payload) {
   if (confirmBtn) confirmBtn.disabled = false;
   if (cancelBtn) cancelBtn.disabled = false;
   if (!payload.ok) {
+    setUltraPerfModalStatus("standby");
     showToast(payload.error || "ULTRA-PERF calibration failed.", "error");
     return;
   }
   const report = payload.report || {};
+  updateUltraPerfPipelineSteps(100);
   syncUltraPerfButton(true);
   renderUltraPerfReport(report);
   if (disableBtn) disableBtn.classList.remove("hidden");
@@ -4795,8 +4635,8 @@ function handleUltraPerfDone(payload) {
       : `ULTRA-PERF activated (${report.tier || "optimal"} · ${report.scores?.composite || 0}/100)!`,
     "success",
   );
-  if (typeof loadConfig === "function") {
-    loadConfig().catch(() => {});
+  if (typeof reloadBootstrapConfig === "function") {
+    reloadBootstrapConfig().catch(() => {});
   }
 }
 
@@ -4811,6 +4651,7 @@ async function openUltraPerfModal() {
     syncUltraPerfButton(Boolean(status?.enabled));
     if (disableBtn) disableBtn.classList.toggle("hidden", !status?.enabled);
     if (progressWrap && !status?.running) progressWrap.classList.add("hidden");
+    updateUltraPerfPipelineSteps(status?.enabled ? 100 : 0);
     renderUltraPerfReport(status?.report);
   } catch (_) {}
 }
@@ -4879,3 +4720,1122 @@ function bindUltraPerfUI() {
   }, 500);
 }
 document.addEventListener("DOMContentLoaded", bindUltraPerfUI);
+
+// ============================================================================
+// ASTRENSHIFTER v1.0 STUDIO (CARBON STUDIO HUD + 45 MODULES + INSPECTOR)
+// ============================================================================
+const shifterState = {
+  data: null,
+  category: "all",
+  search: "",
+  inspectId: null,
+  recordingKey: false,
+  saveTimer: null,
+};
+
+const SHIFTER_PREVIEW_LABELS = {
+  fps: "240 FPS | 198 1%",
+  cps: "14 | 11 CPS",
+  coords: "X 124 Y 68 Z -42 • N",
+  direction: "W  ·  N 0°  ·  E",
+  ping: "24 ms",
+  armor: "HELM 98% • SWORD 94%",
+  potions: "SPEED II 1:42",
+  reach: "2.84 blocks",
+  combo: "4 Combo",
+  scoreboard: "SCOREBOARD",
+  clock: "21:45 • 1h12m",
+  server_ip: "play.astren.gg",
+  memory: "1420/4096 MB (34%)",
+  togglesprint: "[Sprint: ON]",
+  speedometer: "5.61 b/s",
+  biome: "plains",
+  daycounter: "Day 14 · DAY",
+  saturation: "Food 20/20 · 5.0",
+  health_bar: "20.0 / 20 HP",
+  item_counter: "Arrows: 64",
+  target_hud: "Zombie · 3.1m",
+  entity_count: "Entities: 42",
+  light_level: "Light 12 / Sky 15",
+  stopwatch: "▶ 01:23.4",
+  fps_graph: "4.2 ms",
+  hurt_indicator: "COMBAT 4.2s",
+  attack_cooldown: "ATK READY 100%",
+  xp_progress: "LVL 30 · 64%",
+  chunk_coords: "C 7, -3 [12,6]",
+  player_count: "Players: 24",
+  air_supply: "O2 70%",
+  held_item: "✦ Netherite Sword",
+  potion_counter: "Pots: 18",
+  inventory_slots: "Inv: 12 free",
+  pitch_yaw: "Y 180.0° · P -12.4°",
+  elytra_hud: "Y 128 ▼ 0.4",
+  cps_peak: "Peak 16 | 14 CPS",
+  fps_stability: "91% SMOOTH",
+};
+
+async function loadShifterStudio() {
+  if (!api()?.get_shift_gui_config) return;
+  try {
+    shifterState.data = await api().get_shift_gui_config();
+    bindShifterControlsOnce();
+    renderShifterStudio();
+  } catch (err) {
+    showToast(err.message || String(err), "error");
+  }
+}
+
+function scheduleSaveShifter() {
+  if (!shifterState.data || !api()?.save_shift_gui_config) return;
+  clearTimeout(shifterState.saveTimer);
+  shifterState.saveTimer = setTimeout(async () => {
+    try {
+      const payload = {
+        enabled: shifterState.data.enabled,
+        menu_key: shifterState.data.menu_key,
+        zoom_key: shifterState.data.zoom_key,
+        active_profile: shifterState.data.active_profile,
+        accent_color: shifterState.data.accent_color,
+        bg_opacity: shifterState.data.bg_opacity,
+        show_border: shifterState.data.show_border,
+        snap_grid: shifterState.data.snap_grid,
+        grid_size: shifterState.data.grid_size,
+        hide_in_f3: shifterState.data.hide_in_f3,
+        zoom_fov: shifterState.data.zoom_fov,
+        modules: shifterState.data.modules,
+      };
+      const res = await api().save_shift_gui_config(payload);
+      if (res?.config) {
+        Object.assign(shifterState.data, res.config);
+      }
+    } catch (err) {
+      showToast(err.message || String(err), "error");
+    }
+  }, 130);
+}
+
+function bindShifterControlsOnce() {
+  const en = $("shifter-enabled-toggle");
+  if (en && !en.dataset.bound) {
+    en.dataset.bound = "1";
+    en.addEventListener("change", () => {
+      if (!shifterState.data) return;
+      shifterState.data.enabled = Boolean(en.checked);
+      scheduleSaveShifter();
+      renderShifterStudio();
+    });
+  }
+  const snap = $("shifter-snap-toggle");
+  if (snap && !snap.dataset.bound) {
+    snap.dataset.bound = "1";
+    snap.addEventListener("change", () => {
+      if (!shifterState.data) return;
+      shifterState.data.snap_grid = Boolean(snap.checked);
+      scheduleSaveShifter();
+    });
+  }
+  const f3 = $("shifter-f3-toggle");
+  if (f3 && !f3.dataset.bound) {
+    f3.dataset.bound = "1";
+    f3.addEventListener("change", () => {
+      if (!shifterState.data) return;
+      shifterState.data.hide_in_f3 = Boolean(f3.checked);
+      scheduleSaveShifter();
+    });
+  }
+  const border = $("shifter-border-toggle");
+  if (border && !border.dataset.bound) {
+    border.dataset.bound = "1";
+    border.addEventListener("change", () => {
+      if (!shifterState.data) return;
+      shifterState.data.show_border = Boolean(border.checked);
+      scheduleSaveShifter();
+      renderShifterHudStage();
+    });
+  }
+  const op = $("shifter-opacity-slider");
+  if (op && !op.dataset.bound) {
+    op.dataset.bound = "1";
+    op.addEventListener("input", () => {
+      if (!shifterState.data) return;
+      shifterState.data.bg_opacity = Number(op.value);
+      const ov = $("shifter-opacity-val");
+      if (ov) ov.textContent = `${Math.round(shifterState.data.bg_opacity * 100)}%`;
+      scheduleSaveShifter();
+      renderShifterHudStage();
+    });
+  }
+  const bindBtn = $("btn-shifter-bind-menu");
+  if (bindBtn && !bindBtn.dataset.bound) {
+    bindBtn.dataset.bound = "1";
+    bindBtn.addEventListener("click", () => {
+      if (!shifterState.data) return;
+      // Re-arm must drop the previous recorder first: clicking BIND twice before
+      // pressing a key used to stack window keydown listeners (one leak per click,
+      // and every one of them rewrote the same menu_key on the next key press).
+      if (bindBtn._keyRecorder) {
+        window.removeEventListener("keydown", bindBtn._keyRecorder, true);
+        bindBtn._keyRecorder = null;
+      }
+      shifterState.recordingKey = true;
+      bindBtn.classList.add("recording");
+      const lbl = $("shifter-menu-key-label");
+      if (lbl) lbl.textContent = "PRESS KEY...";
+      const onKey = (ev) => {
+        ev.preventDefault();
+        window.removeEventListener("keydown", onKey, true);
+        if (bindBtn._keyRecorder === onKey) bindBtn._keyRecorder = null;
+        shifterState.recordingKey = false;
+        bindBtn.classList.remove("recording");
+        const code = (ev.code || ev.key || "RSHIFT").replace(/^Key/, "").replace(/^ShiftRight$/, "RSHIFT").replace(/^ShiftLeft$/, "LSHIFT").toUpperCase();
+        shifterState.data.menu_key = code.slice(0, 16);
+        scheduleSaveShifter();
+        renderShifterStudio();
+      };
+      bindBtn._keyRecorder = onKey;
+      window.addEventListener("keydown", onKey, true);
+    });
+  }
+  const copyTextSafe = async (text) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (_) {}
+    const ta = $("shifter-json-textarea");
+    if (ta) {
+      ta.focus();
+      ta.select();
+      try {
+        return Boolean(document.execCommand("copy"));
+      } catch (_) {}
+    }
+    return false;
+  };
+  const openShifterJsonModal = (mode, content = "") => {
+    const modal = $("shifter-json-modal");
+    const title = $("shifter-json-modal-title");
+    const hint = $("shifter-json-modal-hint");
+    const ta = $("shifter-json-textarea");
+    const copyBtn = $("btn-shifter-json-copy");
+    const applyBtn = $("btn-shifter-json-apply");
+    if (!modal || !ta) return;
+    const isAr = state.config?.language === "ar";
+    modal.dataset.mode = mode;
+    ta.value = content;
+    ta.readOnly = mode === "export";
+    if (title) {
+      title.textContent = mode === "export"
+        ? (isAr ? "تصدير بروفايل AstrenShifter (JSON)" : "Export AstrenShifter Profile (JSON)")
+        : (isAr ? "استيراد بروفايل AstrenShifter (JSON)" : "Import AstrenShifter Profile (JSON)");
+    }
+    if (hint) {
+      hint.textContent = mode === "export"
+        ? (isAr ? "انسخ النص التالي لمشاركة إعدادات الـ HUD والموديولات." : "Copy the JSON below to back up or share your HUD & module layout.")
+        : (isAr ? "الصق نص JSON لبروفايل AstrenShifter واضغط تطبيق." : "Paste an AstrenShifter profile JSON below and click Apply Import.");
+    }
+    if (copyBtn) copyBtn.classList.toggle("hidden", mode !== "export");
+    if (applyBtn) applyBtn.classList.toggle("hidden", mode !== "import");
+    modal.classList.remove("hidden");
+    ta.focus();
+    if (mode === "export") ta.select();
+  };
+  const closeShifterJsonModal = () => {
+    const modal = $("shifter-json-modal");
+    if (modal) modal.classList.add("hidden");
+  };
+  const expBtn = $("btn-shifter-export");
+  if (expBtn && !expBtn.dataset.bound) {
+    expBtn.dataset.bound = "1";
+    expBtn.addEventListener("click", async () => {
+      if (!api()?.export_shift_gui_profile) return;
+      try {
+        const res = await api().export_shift_gui_profile();
+        if (res?.json) {
+          openShifterJsonModal("export", res.json);
+          const copied = await copyTextSafe(res.json);
+          if (copied) {
+            showToast(state.config?.language === "ar" ? "تم نسخ ملف البروفايل JSON!" : "AstrenShifter profile JSON copied!", "success");
+          }
+        }
+      } catch (err) {
+        showToast(err.message || String(err), "error");
+      }
+    });
+  }
+  const impBtn = $("btn-shifter-import");
+  if (impBtn && !impBtn.dataset.bound) {
+    impBtn.dataset.bound = "1";
+    impBtn.addEventListener("click", () => {
+      openShifterJsonModal("import", "");
+    });
+  }
+  const jsonCloseBtn = $("btn-shifter-json-close");
+  if (jsonCloseBtn && !jsonCloseBtn.dataset.bound) {
+    jsonCloseBtn.dataset.bound = "1";
+    jsonCloseBtn.addEventListener("click", closeShifterJsonModal);
+  }
+  const jsonModal = $("shifter-json-modal");
+  if (jsonModal && !jsonModal.dataset.bound) {
+    jsonModal.dataset.bound = "1";
+    jsonModal.addEventListener("click", (ev) => {
+      if (ev.target === jsonModal) closeShifterJsonModal();
+    });
+    window.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape") return;
+      if (!jsonModal.classList.contains("hidden")) {
+        closeShifterJsonModal();
+      } else if (shifterState.inspectId) {
+        shifterState.inspectId = null;
+        renderShifterInspector();
+        renderShifterHudStage();
+      }
+    });
+  }
+  const jsonCopyBtn = $("btn-shifter-json-copy");
+  if (jsonCopyBtn && !jsonCopyBtn.dataset.bound) {
+    jsonCopyBtn.dataset.bound = "1";
+    jsonCopyBtn.addEventListener("click", async () => {
+      const ta = $("shifter-json-textarea");
+      if (!ta?.value) return;
+      const ok = await copyTextSafe(ta.value);
+      showToast(
+        ok
+          ? (state.config?.language === "ar" ? "تم النسخ بنجاح!" : "Copied to clipboard!")
+          : (state.config?.language === "ar" ? "حدد النص واضغط Ctrl+C للنسخ." : "Select the text and press Ctrl+C."),
+        ok ? "success" : "info"
+      );
+    });
+  }
+  const jsonApplyBtn = $("btn-shifter-json-apply");
+  if (jsonApplyBtn && !jsonApplyBtn.dataset.bound) {
+    jsonApplyBtn.dataset.bound = "1";
+    jsonApplyBtn.addEventListener("click", async () => {
+      if (!api()?.import_shift_gui_profile) return;
+      const ta = $("shifter-json-textarea");
+      const raw = (ta?.value || "").trim();
+      if (!raw) return;
+      try {
+        const res = await api().import_shift_gui_profile(raw);
+        if (res?.config && shifterState.data) {
+          Object.assign(shifterState.data, res.config);
+          closeShifterJsonModal();
+          renderShifterStudio();
+          showToast(state.config?.language === "ar" ? "تم استيراد البروفايل بنجاح!" : "Profile imported!", "success");
+        }
+      } catch (err) {
+        showToast(err.message || String(err), "error");
+      }
+    });
+  }
+  const resetBtn = $("btn-shifter-reset-layout");
+  if (resetBtn && !resetBtn.dataset.bound) {
+    resetBtn.dataset.bound = "1";
+    resetBtn.addEventListener("click", async () => {
+      if (!api()?.reset_shift_gui_layout) return;
+      const res = await api().reset_shift_gui_layout();
+      if (res?.config && shifterState.data) {
+        Object.assign(shifterState.data, res.config);
+        renderShifterStudio();
+        showToast(state.config?.language === "ar" ? "تمت إعادة تخطيط الـ HUD." : "HUD layout reset.", "success");
+      }
+    });
+  }
+  const closeIns = $("btn-shifter-inspector-close");
+  if (closeIns && !closeIns.dataset.bound) {
+    closeIns.dataset.bound = "1";
+    closeIns.addEventListener("click", () => {
+      shifterState.inspectId = null;
+      renderShifterInspector();
+    });
+  }
+  const resetModBtn = $("btn-shifter-inspector-reset");
+  if (resetModBtn && !resetModBtn.dataset.bound) {
+    resetModBtn.dataset.bound = "1";
+    resetModBtn.addEventListener("click", () => {
+      const data = shifterState.data;
+      const id = shifterState.inspectId;
+      if (!data || !id) return;
+      const spec = (data.catalog?.modules || []).find((m) => m.id === id);
+      if (!spec || !data.modules?.[id]) return;
+      const defaults = {};
+      (spec.settings || []).forEach((s) => { defaults[s.key] = s.default; });
+      data.modules[id].scale = 1.0;
+      data.modules[id].show_background = true;
+      data.modules[id].x = spec.x;
+      data.modules[id].y = spec.y;
+      data.modules[id].settings = defaults;
+      scheduleSaveShifter();
+      renderShifterStudio();
+      showToast(state.config?.language === "ar" ? "تمت إعادة إعدادات الموديول للافتراضي." : `${spec.name} reset to defaults.`, "success");
+    });
+  }
+  document.querySelectorAll(".shifter-preset-btn").forEach((btn) => {
+    if (btn.dataset.bound) return;
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", async () => {
+      if (!api()?.apply_shift_gui_preset) return;
+      const res = await api().apply_shift_gui_preset(btn.dataset.preset);
+      if (res?.config && shifterState.data) {
+        Object.assign(shifterState.data, res.config);
+        renderShifterStudio();
+      }
+    });
+  });
+  document.querySelectorAll(".shifter-cat-btn").forEach((btn) => {
+    if (btn.dataset.bound) return;
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", () => {
+      shifterState.category = btn.dataset.cat || "all";
+      document.querySelectorAll(".shifter-cat-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      renderShifterModuleGrid();
+    });
+  });
+  const search = $("shifter-search-input");
+  if (search && !search.dataset.bound) {
+    search.dataset.bound = "1";
+    let searchTimer = null;
+    search.addEventListener("input", () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        shifterState.search = search.value.trim().toLowerCase();
+        renderShifterModuleGrid();
+      }, 90);
+    });
+  }
+}
+
+function renderShifterStudio() {
+  const data = shifterState.data;
+  if (!data) return;
+
+  const pill = $("shifter-compat-pill");
+  if (pill && data.support) {
+    pill.textContent = data.support.supported
+      ? `${(data.instance_loader || "fabric").toUpperCase()} ${data.instance_mc || ""} • Ready`
+      : (data.support.message || "Requires Fabric / NeoForge / Forge");
+    pill.classList.toggle("ready", Boolean(data.support.supported));
+    pill.classList.toggle("warn", !data.support.supported);
+  }
+  const catalog = data.catalog?.modules || [];
+  const activeCount = catalog.filter((m) => data.modules?.[m.id]?.enabled).length;
+  const counter = $("shifter-active-counter");
+  if (counter) counter.textContent = `${activeCount} / ${catalog.length} ON`;
+
+  const en = $("shifter-enabled-toggle");
+  if (en) en.checked = Boolean(data.enabled);
+  const snap = $("shifter-snap-toggle");
+  if (snap) snap.checked = Boolean(data.snap_grid);
+  const f3 = $("shifter-f3-toggle");
+  if (f3) f3.checked = Boolean(data.hide_in_f3);
+  const border = $("shifter-border-toggle");
+  if (border) border.checked = Boolean(data.show_border);
+  const op = $("shifter-opacity-slider");
+  if (op) op.value = String(data.bg_opacity ?? 0.86);
+  const ov = $("shifter-opacity-val");
+  if (ov) ov.textContent = `${Math.round((data.bg_opacity ?? 0.86) * 100)}%`;
+  const keyLbl = $("shifter-menu-key-label");
+  if (keyLbl && !shifterState.recordingKey) keyLbl.textContent = data.menu_key || "RSHIFT";
+
+  document.querySelectorAll(".shifter-preset-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.preset === data.active_profile);
+  });
+
+  const swWrap = $("shifter-accent-swatches");
+  if (swWrap && data.catalog?.swatches) {
+    swWrap.innerHTML = "";
+    data.catalog.swatches.forEach((hex) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `shifter-swatch ${(data.accent_color || "").toUpperCase() === hex.toUpperCase() ? "active" : ""}`;
+      b.style.background = hex;
+      b.title = hex;
+      b.addEventListener("click", () => {
+        data.accent_color = hex;
+        scheduleSaveShifter();
+        renderShifterStudio();
+      });
+      swWrap.appendChild(b);
+    });
+  }
+
+  renderShifterHudStage();
+  renderShifterInspector();
+  renderShifterModuleGrid();
+}
+
+function renderShifterHudStage() {
+  const stage = $("shifter-hud-stage");
+  const layer = $("shifter-hud-layer") || stage;
+  const guideX = $("shifter-guide-x");
+  const guideY = $("shifter-guide-y");
+  const data = shifterState.data;
+  if (!stage || !layer || !data) return;
+  layer.innerHTML = "";
+  const catalog = data.catalog?.modules || [];
+  const accent = data.accent_color || "#C8F560";
+  const alpha = Math.max(0.15, Math.min(1.0, Number(data.bg_opacity ?? 0.86)));
+
+  catalog.filter((m) => m.hud).forEach((m) => {
+    const st = data.modules?.[m.id];
+    if (!st || !st.enabled) return;
+    const chip = document.createElement("div");
+    chip.className = `shifter-hud-chip ${shifterState.inspectId === m.id ? "inspecting" : ""}`;
+    const chipScale = Math.max(0.65, Math.min(1.55, Number(st.scale || 1.0)));
+    chip.style.transform = `scale(${chipScale.toFixed(2)})`;
+    chip.style.transformOrigin = "top left";
+    if (m.id === "keystrokes") {
+      chip.innerHTML = `<div class="shifter-mini-keys"><span></span><span class="lit">W</span><span></span><span>A</span><span>S</span><span>D</span></div>`;
+    } else {
+      chip.textContent = SHIFTER_PREVIEW_LABELS[m.id] || m.name;
+    }
+    chip.style.left = `${Math.round((st.x || 0) * 84)}%`;
+    chip.style.top = `${Math.round((st.y || 0) * 82)}%`;
+    chip.style.background = st.show_background === false ? "transparent" : `rgba(20, 22, 26, ${alpha.toFixed(2)})`;
+    chip.style.borderColor = data.show_border && st.show_background !== false ? accent : "transparent";
+    chip.style.color = (m.id === "fps" || m.id === "togglesprint" || m.id === "direction" || m.id === "reach") ? accent : "#F2F4F8";
+
+    chip.addEventListener("dblclick", () => {
+      shifterState.inspectId = m.id;
+      renderShifterInspector();
+      renderShifterHudStage();
+    });
+
+    chip.addEventListener("mousedown", (ev) => {
+      ev.preventDefault();
+      const rect = stage.getBoundingClientRect();
+      const chipRect = chip.getBoundingClientRect();
+      const offX = ev.clientX - chipRect.left;
+      const offY = ev.clientY - chipRect.top;
+      const onMove = (mv) => {
+        let nx = (mv.clientX - rect.left - offX) / Math.max(1, rect.width - chipRect.width);
+        let ny = (mv.clientY - rect.top - offY) / Math.max(1, rect.height - chipRect.height);
+        nx = Math.max(0, Math.min(1, nx));
+        ny = Math.max(0, Math.min(1, ny));
+        if (data.snap_grid) {
+          nx = Math.round(nx * 40) / 40;
+          ny = Math.round(ny * 20) / 20;
+        }
+        const nearCx = Math.abs(nx - 0.5) < 0.03;
+        const nearCy = Math.abs(ny - 0.5) < 0.04;
+        if (nearCx) nx = 0.5;
+        if (nearCy) ny = 0.5;
+        if (guideX) guideX.classList.toggle("hidden", !nearCx);
+        if (guideY) guideY.classList.toggle("hidden", !nearCy);
+        st.x = Number(nx.toFixed(4));
+        st.y = Number(ny.toFixed(4));
+        chip.style.left = `${Math.round(st.x * 84)}%`;
+        chip.style.top = `${Math.round(st.y * 82)}%`;
+      };
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        if (guideX) guideX.classList.add("hidden");
+        if (guideY) guideY.classList.add("hidden");
+        scheduleSaveShifter();
+      };
+      window.addEventListener("mousemove", onMove, { passive: true });
+      window.addEventListener("mouseup", onUp);
+    });
+    layer.appendChild(chip);
+  });
+}
+
+function renderShifterInspector() {
+  const panel = $("shifter-inspector");
+  const body = $("shifter-inspector-body");
+  const data = shifterState.data;
+  if (!panel || !body || !data) return;
+  const spec = (data.catalog?.modules || []).find((m) => m.id === shifterState.inspectId);
+  if (!spec) {
+    panel.classList.add("hidden");
+    return;
+  }
+  panel.classList.remove("hidden");
+  const nameEl = $("shifter-inspector-name");
+  const descEl = $("shifter-inspector-desc");
+  if (nameEl) nameEl.textContent = `${spec.name} — Settings`;
+  if (descEl) descEl.textContent = spec.desc;
+
+  const st = data.modules[spec.id];
+  if (!st.settings) st.settings = {};
+  body.innerHTML = "";
+
+  if (spec.hud) {
+    const bgRow = document.createElement("label");
+    bgRow.className = "shifter-setting-row";
+    bgRow.innerHTML = `<span>${t("shifter_show_bg", "Show Background")}</span>`;
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = st.show_background !== false;
+    cb.addEventListener("change", () => {
+      st.show_background = Boolean(cb.checked);
+      scheduleSaveShifter();
+      renderShifterHudStage();
+    });
+    bgRow.appendChild(cb);
+    body.appendChild(bgRow);
+  }
+
+  (spec.settings || []).forEach((s) => {
+    const row = document.createElement("label");
+    row.className = "shifter-setting-row";
+    const lbl = document.createElement("span");
+    lbl.textContent = s.label;
+    row.appendChild(lbl);
+
+    const cur = st.settings[s.key] !== undefined ? st.settings[s.key] : s.default;
+    if (s.kind === "toggle") {
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = Boolean(cur);
+      cb.addEventListener("change", () => {
+        st.settings[s.key] = Boolean(cb.checked);
+        scheduleSaveShifter();
+      });
+      row.appendChild(cb);
+    } else if (s.kind === "slider") {
+      const wrap = document.createElement("span");
+      wrap.className = "shifter-scale-wrap";
+      const valSpan = document.createElement("span");
+      valSpan.textContent = String(cur);
+      const rng = document.createElement("input");
+      rng.type = "range";
+      rng.min = String(s.min);
+      rng.max = String(s.max);
+      rng.step = String(s.step);
+      rng.value = String(cur);
+      rng.addEventListener("input", () => {
+        st.settings[s.key] = Number(rng.value);
+        valSpan.textContent = rng.value;
+        scheduleSaveShifter();
+      });
+      wrap.append(rng, valSpan);
+      row.appendChild(wrap);
+    } else if (s.kind === "choice") {
+      const sel = document.createElement("select");
+      (s.choices || []).forEach((c) => {
+        const opt = document.createElement("option");
+        opt.value = c;
+        opt.textContent = c.toUpperCase();
+        opt.selected = String(cur).toLowerCase() === c.toLowerCase();
+        sel.appendChild(opt);
+      });
+      sel.addEventListener("change", () => {
+        st.settings[s.key] = sel.value;
+        scheduleSaveShifter();
+      });
+      row.appendChild(sel);
+    }
+    body.appendChild(row);
+  });
+}
+
+function renderShifterModuleGrid() {
+  const grid = $("shifter-module-grid");
+  const data = shifterState.data;
+  if (!grid || !data) return;
+  const catalog = data.catalog?.modules || [];
+  const q = shifterState.search;
+  const cat = shifterState.category;
+  const frag = document.createDocumentFragment();
+
+  catalog.forEach((m) => {
+    if (cat !== "all" && m.category !== cat) return;
+    if (q && !`${m.id} ${m.name} ${m.desc} ${m.category}`.toLowerCase().includes(q)) return;
+    const st = data.modules?.[m.id] || { enabled: false, scale: 1.0 };
+
+    const card = document.createElement("div");
+    card.className = `shifter-mod-card ${st.enabled ? "enabled" : ""}`;
+
+    const top = document.createElement("div");
+    top.className = "shifter-mod-top";
+    const title = document.createElement("span");
+    title.className = "shifter-mod-title";
+    title.textContent = m.name;
+    const badge = document.createElement("span");
+    badge.className = "shifter-mod-cat";
+    badge.textContent = m.category;
+    top.append(title, badge);
+
+    const desc = document.createElement("p");
+    desc.className = "shifter-mod-desc";
+    desc.textContent = m.desc;
+
+    const foot = document.createElement("div");
+    foot.className = "shifter-mod-foot";
+
+    if (m.hud) {
+      const wrap = document.createElement("label");
+      wrap.className = "shifter-scale-wrap";
+      const lbl = document.createElement("span");
+      lbl.textContent = `${Number(st.scale || 1).toFixed(1)}x`;
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.min = "0.5";
+      slider.max = "2.5";
+      slider.step = "0.1";
+      slider.value = String(st.scale || 1.0);
+      slider.addEventListener("input", () => {
+        st.scale = Number(slider.value);
+        lbl.textContent = `${st.scale.toFixed(1)}x`;
+        scheduleSaveShifter();
+        renderShifterHudStage();
+      });
+      wrap.append(slider, lbl);
+      foot.appendChild(wrap);
+    } else {
+      foot.appendChild(document.createElement("span"));
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "shifter-mod-actions";
+
+    const gear = document.createElement("button");
+    gear.type = "button";
+    gear.className = "shifter-gear-btn";
+    gear.textContent = "⚙";
+    gear.title = "Configure module";
+    gear.addEventListener("click", () => {
+      shifterState.inspectId = shifterState.inspectId === m.id ? null : m.id;
+      renderShifterInspector();
+      renderShifterHudStage();
+    });
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `shifter-toggle-btn ${st.enabled ? "on" : ""}`;
+    btn.textContent = st.enabled ? "ON" : "OFF";
+    btn.addEventListener("click", () => {
+      st.enabled = !st.enabled;
+      data.active_profile = "custom";
+      scheduleSaveShifter();
+      renderShifterStudio();
+    });
+
+    actions.append(gear, btn);
+    foot.appendChild(actions);
+    card.append(top, desc, foot);
+    frag.appendChild(card);
+  });
+  grid.replaceChildren(frag);
+}
+
+// =============================================================================
+// MULTI-ONGLET WORKSPACE TABS ENGINE (Mods + Resource Packs + Play, etc.)
+// =============================================================================
+const _ongletState = {
+  nextId: 2,
+  activeId: 1,
+  switching: false,
+  tabs: [
+    { id: 1, tabId: "play", subType: "", title: "Play", searchQuery: "", scrollTop: 0 },
+  ],
+};
+
+function _ongletLabelFor(tabId, subType) {
+  if (tabId === "mods" || tabId === "modpacks") {
+    if (subType === "resourcepack") return "Resource Packs";
+    if (subType === "shader") return "Shaders";
+    if (subType === "modpack") return "Modpacks";
+    return "Mods";
+  }
+  const map = {
+    play: "Play",
+    servers: "Servers",
+    boost: "Boost & Mods",
+    shifter: "AstrenShifter",
+    content: "Worlds & Packs",
+    skins: "Skins",
+    versions: "Versions",
+    downloads: "Downloads",
+    accounts: "Accounts",
+    java: "Java",
+    settings: "Settings",
+    update: "Update",
+    console: "Console",
+  };
+  return map[tabId] || tabId;
+}
+
+function _saveActiveOngletSnapshot() {
+  const cur = _ongletState.tabs.find((x) => x.id === _ongletState.activeId);
+  if (!cur) return;
+  const ws = document.querySelector(".astren-workspace");
+  if (ws) cur.scrollTop = ws.scrollTop || 0;
+  if (cur.tabId === "mods" || cur.tabId === "modpacks") {
+    const typeSel = document.getElementById("modpack-type-filter");
+    if (typeSel && typeSel.value) cur.subType = typeSel.value;
+    const searchEl = document.getElementById("modpack-search");
+    if (searchEl) cur.searchQuery = searchEl.value || "";
+    cur.title = _ongletLabelFor(cur.tabId, cur.subType);
+  }
+}
+
+function renderOngletsBar() {
+  const listEl = document.getElementById("onglets-list");
+  if (!listEl) return;
+  const frag = document.createDocumentFragment();
+  _ongletState.tabs.forEach((tab) => {
+    const item = document.createElement("div");
+    item.className = "onglet-item" + (tab.id === _ongletState.activeId ? " active" : "");
+    item.setAttribute("role", "tab");
+    item.setAttribute("aria-selected", tab.id === _ongletState.activeId ? "true" : "false");
+    item.title = tab.title;
+
+    const dot = document.createElement("span");
+    const dotCls = tab.tabId === "play" ? "dot-play"
+      : (tab.subType === "resourcepack" ? "dot-rp"
+      : (tab.subType === "shader" ? "dot-shader"
+      : (tab.tabId === "modpacks" || tab.subType === "modpack" ? "dot-pack"
+      : (tab.tabId === "mods" ? "dot-mods"
+      : (tab.tabId === "shifter" ? "dot-shifter"
+      : (tab.tabId === "servers" ? "dot-server" : "dot-cfg"))))));
+    dot.className = "onglet-dot " + dotCls;
+    item.appendChild(dot);
+
+    const lbl = document.createElement("span");
+    lbl.className = "onglet-title";
+    lbl.textContent = tab.title;
+    item.appendChild(lbl);
+
+    if (_ongletState.tabs.length > 1) {
+      const closeBtn = document.createElement("button");
+      closeBtn.className = "onglet-close";
+      closeBtn.type = "button";
+      closeBtn.textContent = "×";
+      closeBtn.title = (/mac/i.test(navigator.platform || "") ? "Close Tab (⌘W)" : "Close Tab (Ctrl+W)");
+      closeBtn.onclick = (e) => {
+        e.stopPropagation();
+        closeOnglet(tab.id);
+      };
+      item.appendChild(closeBtn);
+    }
+
+    item.onclick = () => activateOnglet(tab.id);
+    item.onauxclick = (e) => {
+      if (e.button === 1 && _ongletState.tabs.length > 1) {
+        e.preventDefault();
+        closeOnglet(tab.id);
+      }
+    };
+    listEl.appendChild(item);
+  });
+}
+
+function activateOnglet(id) {
+  const target = _ongletState.tabs.find((x) => x.id === id);
+  if (!target) return;
+  _saveActiveOngletSnapshot();
+  _ongletState.activeId = id;
+  _ongletState.switching = true;
+  try {
+    switchTab(target.tabId);
+    if ((target.tabId === "mods" || target.tabId === "modpacks") && target.subType) {
+      const typeSel = document.getElementById("modpack-type-filter");
+      const searchEl = document.getElementById("modpack-search");
+      const needSearch = (typeSel && typeSel.value !== target.subType) || (searchEl && searchEl.value !== (target.searchQuery || ""));
+      if (typeSel) typeSel.value = target.subType;
+      if (searchEl) searchEl.value = target.searchQuery || "";
+      document.querySelectorAll("#modhub-quick-pills .pill").forEach((pill) => {
+        const isMatch = pill.dataset.qtype === target.subType && (pill.dataset.qcat || "all") === "all";
+        pill.classList.toggle("active", isMatch);
+      });
+      if (needSearch && typeof searchModpacks === "function") {
+        searchModpacks(false);
+      }
+    }
+    const ws = document.querySelector(".astren-workspace");
+    if (ws) ws.scrollTop = target.scrollTop || 0;
+  } finally {
+    _ongletState.switching = false;
+  }
+  renderOngletsBar();
+}
+
+function openNewOnglet(tabId, subType = "", customTitle = "") {
+  _saveActiveOngletSnapshot();
+  let nextTabId = tabId;
+  let nextSub = subType;
+  if (!nextTabId) {
+    const existing = _ongletState.tabs.map((x) => `${x.tabId}:${x.subType}`);
+    if (!existing.includes("mods:mod")) {
+      nextTabId = "mods"; nextSub = "mod";
+    } else if (!existing.includes("mods:resourcepack")) {
+      nextTabId = "mods"; nextSub = "resourcepack";
+    } else if (!existing.includes("mods:shader")) {
+      nextTabId = "mods"; nextSub = "shader";
+    } else {
+      nextTabId = "play"; nextSub = "";
+    }
+  }
+  if (_ongletState.tabs.length >= 9) {
+    if (typeof showToast === "function") showToast("Maximum 9 workspace tabs open.", "info");
+    return;
+  }
+  const id = _ongletState.nextId++;
+  const title = customTitle || _ongletLabelFor(nextTabId, nextSub);
+  _ongletState.tabs.push({ id, tabId: nextTabId, subType: nextSub, title, searchQuery: "", scrollTop: 0 });
+  activateOnglet(id);
+}
+
+function closeOnglet(id) {
+  if (_ongletState.tabs.length <= 1) return;
+  const idx = _ongletState.tabs.findIndex((x) => x.id === id);
+  if (idx < 0) return;
+  _ongletState.tabs.splice(idx, 1);
+  if (_ongletState.activeId === id) {
+    const fallback = _ongletState.tabs[Math.max(0, idx - 1)] || _ongletState.tabs[0];
+    activateOnglet(fallback.id);
+  } else {
+    renderOngletsBar();
+  }
+}
+
+function openModpackKitOnglets() {
+  _ongletState.tabs = [
+    { id: _ongletState.nextId++, tabId: "mods", subType: "mod", title: "Mods", searchQuery: "", scrollTop: 0 },
+    { id: _ongletState.nextId++, tabId: "mods", subType: "resourcepack", title: "Resource Packs", searchQuery: "", scrollTop: 0 },
+    { id: _ongletState.nextId++, tabId: "play", subType: "", title: "Play", searchQuery: "", scrollTop: 0 },
+  ];
+  activateOnglet(_ongletState.tabs[0].id);
+  if (typeof showToast === "function") showToast("Modpack Kit opened: Mods + Resource Packs + Play.", "success");
+}
+
+function initWorkspaceOnglets() {
+  const addBtn = document.getElementById("btn-onglet-add");
+  const picker = document.getElementById("onglet-picker-menu");
+  if (addBtn && picker) {
+    addBtn.onclick = (e) => {
+      e.stopPropagation();
+      picker.classList.toggle("hidden");
+    };
+    picker.querySelectorAll(".onglet-pick-item").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        picker.classList.add("hidden");
+        openNewOnglet(btn.dataset.pickTab || "play", btn.dataset.pickSub || "");
+      };
+    });
+    document.addEventListener("click", (e) => {
+      if (!picker.classList.contains("hidden") && !picker.contains(e.target) && e.target !== addBtn) {
+        picker.classList.add("hidden");
+      }
+    });
+  } else if (addBtn) {
+    addBtn.onclick = () => openNewOnglet("");
+  }
+  const kitBtn = document.getElementById("btn-onglet-modpack-kit");
+  if (kitBtn) kitBtn.onclick = () => openModpackKitOnglets();
+
+  // Ctrl+Click or Middle-Click on any nav button opens it in a new onglet
+  document.querySelectorAll("#nav-list .rail-btn").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const tid = btn.dataset.tab;
+        openNewOnglet(tid, tid === "mods" ? "mod" : (tid === "modpacks" ? "modpack" : ""));
+      }
+    }, true);
+    btn.addEventListener("auxclick", (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        const tid = btn.dataset.tab;
+        openNewOnglet(tid, tid === "mods" ? "mod" : (tid === "modpacks" ? "modpack" : ""));
+      }
+    });
+  });
+
+  // Sync active onglet title when user changes ModHub type filter
+  const typeSel = document.getElementById("modpack-type-filter");
+  if (typeSel) {
+    typeSel.addEventListener("change", () => {
+      const cur = _ongletState.tabs.find((x) => x.id === _ongletState.activeId);
+      if (cur && (cur.tabId === "mods" || cur.tabId === "modpacks")) {
+        cur.subType = typeSel.value;
+        cur.title = _ongletLabelFor(cur.tabId, cur.subType);
+        renderOngletsBar();
+      }
+    });
+  }
+
+  // Browser-style shortcuts: Ctrl+T (new tab), Ctrl+W (close tab), Ctrl+1..9 (switch tab)
+  window.addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+    const k = (e.key || "").toLowerCase();
+    if (k === "t") {
+      e.preventDefault();
+      openNewOnglet("");
+    } else if (k === "w" && _ongletState.tabs.length > 1) {
+      e.preventDefault();
+      closeOnglet(_ongletState.activeId);
+    } else if (k >= "1" && k <= "9") {
+      const idx = parseInt(k, 10) - 1;
+      if (_ongletState.tabs[idx]) {
+        e.preventDefault();
+        activateOnglet(_ongletState.tabs[idx].id);
+      }
+    }
+  });
+
+  renderOngletsBar();
+}
+
+if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', initWorkspaceOnglets); } else { initWorkspaceOnglets(); }
+
+
+// === AstrenMize In-Game Optimizer & Ember Slate UI Controller ===
+async function loadAstrenMizeUI() {
+  try {
+    if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.get_mize_config) return;
+    const res = await window.pywebview.api.get_mize_config();
+    if (!res || !res.ok) return;
+    const elEn = document.getElementById("mize-enabled");
+    const elPre = document.getElementById("mize-preset");
+    const elThm = document.getElementById("mize-theme");
+    const elCap = document.getElementById("mize-cape");
+    const elTit = document.getElementById("mize-custom-title");
+    const elE4 = document.getElementById("mize-host-e4mc");
+    const elBdg = document.getElementById("mize-status-badge");
+    if (elEn) elEn.checked = Boolean(res.enabled);
+    if (elPre && res.activePreset) elPre.value = res.activePreset;
+    if (elThm && res.backdropTheme) elThm.value = res.backdropTheme;
+    if (elCap && res.capePreset) elCap.value = res.capePreset;
+    if (elTit) elTit.checked = Boolean(res.customTitleScreen);
+    if (elE4) elE4.checked = Boolean(res.hostWorldE4mcPreferred);
+    if (elBdg) elBdg.textContent = `${res.enabledOptimizations}/${res.totalOptimizations} ON`;
+  } catch (_) {}
+}
+
+async function saveAstrenMizeUI() {
+  try {
+    if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.save_mize_config) return;
+    const current = await window.pywebview.api.get_mize_config();
+    const cfg = (current && current.config) ? current.config : {};
+    cfg.enabled = Boolean(document.getElementById("mize-enabled")?.checked ?? true);
+    cfg.activePreset = document.getElementById("mize-preset")?.value || "balanced";
+    cfg.backdropTheme = document.getElementById("mize-theme")?.value || "ember_night";
+    cfg.capePreset = document.getElementById("mize-cape")?.value || "ember_core";
+    cfg.hostWorldE4mcPreferred = Boolean(document.getElementById("mize-host-e4mc")?.checked ?? true);
+    const customTitle = Boolean(document.getElementById("mize-custom-title")?.checked ?? true);
+    cfg.optimizations = cfg.optimizations || {};
+    cfg.optimizations.custom_title_screen = { enabled: customTitle, value: 0 };
+    cfg.optimizations.custom_window_title = { enabled: customTitle, value: 0 };
+    const saved = await window.pywebview.api.save_mize_config(cfg);
+    if (saved && saved.ok) {
+      await loadAstrenMizeUI();
+      if (typeof showToast === "function") showToast("AstrenMize saved!", "success");
+    }
+  } catch (_) {}
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const btn = document.getElementById("btn-mize-save");
+  if (btn) btn.addEventListener("click", saveAstrenMizeUI);
+  const pre = document.getElementById("mize-preset");
+  if (pre) {
+    pre.addEventListener("change", async () => {
+      try {
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.apply_mize_preset) {
+          await window.pywebview.api.apply_mize_preset(pre.value);
+          await loadAstrenMizeUI();
+        }
+      } catch (_) {}
+    });
+  }
+});
+
+
+// === FPS-PERF Automatic Startup Engine Controller ===
+async function loadFpsPerfUI() {
+  try {
+    if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.get_fps_perf_status) return;
+    const res = await window.pywebview.api.get_fps_perf_status();
+    if (!res || !res.ok) return;
+    const elEn = document.getElementById("set-fps-perf-enabled");
+    const elMods = document.getElementById("set-fps-perf-edit-mods");
+    const elBadge = document.getElementById("fps-perf-score-badge");
+    const elPill = document.getElementById("fps-perf-topbar-pill");
+    if (elEn) elEn.checked = Boolean(res.enabled);
+    if (elMods) elMods.checked = Boolean(res.can_edit_mods);
+    const rep = res.report || {};
+    if (rep.mode && elBadge) {
+      elBadge.textContent = `${rep.mode.toUpperCase()} • ${rep.score || 0}/100`;
+    }
+    if (rep.mode && elPill) {
+      elPill.textContent = `FPS-PERF • ${rep.mode.toUpperCase()}`;
+    }
+  } catch (_) {}
+}
+
+async function saveFpsPerfSettingsUI() {
+  try {
+    if (!window.pywebview || !window.pywebview.api || !window.pywebview.api.set_fps_perf_settings) return;
+    const enabled = Boolean(document.getElementById("set-fps-perf-enabled")?.checked ?? true);
+    const canEdit = Boolean(document.getElementById("set-fps-perf-edit-mods")?.checked ?? false);
+    await window.pywebview.api.set_fps_perf_settings(enabled, canEdit);
+    await loadFpsPerfUI();
+    if (typeof showToast === "function") showToast("FPS-PERF settings saved.", "success");
+  } catch (_) {}
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const elEn = document.getElementById("set-fps-perf-enabled");
+  const elMods = document.getElementById("set-fps-perf-edit-mods");
+  const btnScan = document.getElementById("btn-fps-perf-rescan");
+  const pill = document.getElementById("fps-perf-topbar-pill");
+  if (elEn) elEn.addEventListener("change", saveFpsPerfSettingsUI);
+  if (elMods) elMods.addEventListener("change", saveFpsPerfSettingsUI);
+  if (btnScan) {
+    btnScan.addEventListener("click", async () => {
+      try {
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.run_fps_perf_now) {
+          const r = await window.pywebview.api.run_fps_perf_now();
+          await loadFpsPerfUI();
+          if (typeof showToast === "function") {
+            showToast(`FPS-PERF: ${r.mode || "balanced"} (${r.score || 0}/100 in ${r.elapsed_ms || 0}ms)`, "success");
+          }
+        }
+      } catch (_) {}
+    });
+  }
+  if (pill) {
+    pill.addEventListener("click", () => {
+      const settingsBtn = document.querySelector('[data-tab="settings"]');
+      if (settingsBtn) settingsBtn.click();
+    });
+  }
+});
+
+// 1. Wire 100% of UI buttons IMMEDIATELY when DOM is ready (never blocked by pywebviewready)
+if (typeof wireAllUIControlsOnce === "function") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", wireAllUIControlsOnce);
+  } else {
+    wireAllUIControlsOnce();
+  }
+}
+
+// 2. Hydrate backend state on pywebviewready OR immediately if already injected OR via safe readiness poll
+if (typeof bootstrap === "function" && typeof api === "function") {
+window.addEventListener("pywebviewready", bootstrap);
+if (api()) {
+  bootstrap();
+} else {
+  let _apiPollCount = 0;
+  const _apiPollTimer = setInterval(() => {
+    _apiPollCount += 1;
+    if (api()) {
+      clearInterval(_apiPollTimer);
+      bootstrap();
+    } else if (_apiPollCount >= 200) {
+      clearInterval(_apiPollTimer);
+    }
+  }, 50);
+}
+if (typeof dismissSplash === "function") setTimeout(dismissSplash, 900);
+}

@@ -1,4 +1,4 @@
-"""Obsidian Client v2.4 — Brutal Adversarial & Full-System Verification Suite."""
+"""Astren Client v2.4 — Brutal Adversarial & Full-System Verification Suite."""
 
 from __future__ import annotations
 
@@ -39,8 +39,8 @@ class TestV2ReleasePromotionAndIntegrity(unittest.TestCase):
         from launcher import __version__
         from launcher.apis import USER_AGENT
 
-        self.assertEqual(__version__, "2.4.0")
-        self.assertIn("ObsidianClient/2.4.0", USER_AGENT)
+        self.assertEqual(__version__, "1.0.0")
+        self.assertIn("AstrenClient/1.0.0", USER_AGENT)
         self.assertNotIn("beta", __version__.lower())
         self.assertNotIn("beta", USER_AGENT.lower())
 
@@ -54,35 +54,34 @@ class TestV2ReleasePromotionAndIntegrity(unittest.TestCase):
             "build_setup.sh",
             "build_appimage.sh",
             "install_linux.sh",
-            "ObsidianClient.spec",
-            "installer/ObsidianClientSetup.nsi",
+            "AstrenClient.spec",
+            "installer/AstrenClientSetup.nsi",
             "rust_core/Cargo.toml",
             "rust_core/src/main.rs",
             "ui/index.html",
             "ui/app.js",
             "ui/styles.css",
-            "obsidian-telemetry.json",
+            "astren-telemetry.json",
             "launcher/__init__.py",
             "launcher/apis.py",
             "launcher/download_manager.py",
             "launcher/engine.py",
             "launcher/crash_doctor.py",
             "launcher/game_installer.py",
-            "scripts/build_internal_mod.py",
         ]
         for rel in files_to_check:
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertNotIn("2.2.0-beta", text, f"Leftover 2.2.0-beta in {rel}")
             self.assertNotIn("v2 beta", text.lower(), f"Leftover v2 beta in {rel}")
 
-    def test_license_and_copyright_owner_is_obsidian_client(self) -> None:
+    def test_license_and_copyright_owner_is_astren_client(self) -> None:
         lic = (ROOT / "LICENSE").read_text(encoding="utf-8")
         self.assertIn("MIT License", lic)
-        self.assertIn("Copyright (c) 2026 Obsidian Client", lic)
+        self.assertIn("Copyright (c) 2026 Astren Client", lic)
         self.assertNotIn("Majed Abualhanud", lic)
 
         cargo = (ROOT / "rust_core/Cargo.toml").read_text(encoding="utf-8")
-        self.assertIn('version = "2.4.0"', cargo)
+        self.assertIn('version = "1.0.0"', cargo)
         self.assertIn('license = "MIT"', cargo)
 
     def test_all_launcher_modules_import_cleanly(self) -> None:
@@ -102,7 +101,6 @@ class TestV2ReleasePromotionAndIntegrity(unittest.TestCase):
             "launcher.java_manager",
             "launcher.platform_utils",
             "launcher.rust_bridge",
-            "launcher.shift_overlay",
             "launcher.skins",
             "launcher.validators",
             "app",
@@ -324,17 +322,17 @@ class TestCrashDoctorAndRustBridgeExhaustive(unittest.TestCase):
                 self.assertIsNone(rust_bridge.rust_tune_options(mc_dir / "options.txt", {"enableVsync": "false"}))
 
     def test_live_rust_core_binary_when_present(self) -> None:
-        bin_path = ROOT / "bin/obsidian-core"
+        bin_path = ROOT / "bin/astren-core"
         if not bin_path.is_file() or not os.access(bin_path, os.X_OK):
-            self.skipTest("bin/obsidian-core not executable on this host")
+            self.skipTest("bin/astren-core not executable on this host")
         try:
             proc = subprocess.run([str(bin_path), "version"], capture_output=True, text=True, timeout=5)
         except OSError:
-            self.skipTest("bin/obsidian-core binary format not runnable on this host arch")
+            self.skipTest("bin/astren-core binary format not runnable on this host arch")
         if proc.returncode != 0:
-            self.skipTest("bin/obsidian-core returned non-zero")
+            self.skipTest("bin/astren-core returned non-zero")
         info = json.loads(proc.stdout.strip())
-        self.assertEqual(info["name"], "obsidian-core")
+        self.assertEqual(info["name"], "astren-core")
         self.assertGreaterEqual(len(info["capabilities"]), 20)
 
 
@@ -376,10 +374,6 @@ class TestV21SonarSizeLightweightAndRust20(unittest.TestCase):
     def test_sonar_compatibility_and_extra_fps_flags(self) -> None:
         from launcher.fps_optimizer import build_linux_launch_env_and_cmd, build_optimized_jvm_args
 
-        mod_src = (ROOT / "scripts/build_internal_mod.py").read_text(encoding="utf-8")
-        self.assertIn('("joml.sinLookup", "false")', mod_src)
-        self.assertNotIn('("joml.sinLookup", "true")', mod_src)
-
         eng_src = (ROOT / "launcher/engine.py").read_text(encoding="utf-8")
         self.assertIn('"launcherName": "vanilla"', eng_src)
 
@@ -395,7 +389,7 @@ class TestV21SonarSizeLightweightAndRust20(unittest.TestCase):
     def test_smaller_spec_lightweight_ui_and_20_rust_commands(self) -> None:
         from launcher import rust_bridge
 
-        spec = (ROOT / "ObsidianClient.spec").read_text(encoding="utf-8")
+        spec = (ROOT / "AstrenClient.spec").read_text(encoding="utf-8")
         for pkg in ("PySide6", "shiboken6", "matplotlib", "numpy"):
             self.assertIn(pkg, spec)
 
@@ -469,23 +463,23 @@ class TestV21HardcoreStressAndInvariants(unittest.TestCase):
             "rust_core/Cargo.toml",
             "rust_core/src/main.rs",
             "ui/app.js",
-            "obsidian-telemetry.json",
-            "installer/ObsidianClientSetup.nsi",
+            "astren-telemetry.json",
+            "installer/AstrenClientSetup.nsi",
         ):
             content = (ROOT / rel).read_text(encoding="utf-8")
             self.assertNotIn("2.0.0", content, f"Stale 2.0.0 found in {rel}")
-            self.assertIn("2.4.0", content, f"Missing 2.2.0 in {rel}")
+            self.assertIn("1.0.0", content, f"Missing 2.2.0 in {rel}")
 
     def test_live_rust_core_deep_subcommands_when_executable(self) -> None:
-        bin_path = ROOT / "bin/obsidian-core"
+        bin_path = ROOT / "bin/astren-core"
         if not bin_path.is_file() or not os.access(bin_path, os.X_OK):
-            self.skipTest("bin/obsidian-core not executable on this host")
+            self.skipTest("bin/astren-core not executable on this host")
         try:
             probe = subprocess.run([str(bin_path), "version"], capture_output=True, text=True, timeout=5)
         except OSError:
-            self.skipTest("bin/obsidian-core binary format not runnable on this host arch")
+            self.skipTest("bin/astren-core binary format not runnable on this host arch")
         if probe.returncode != 0:
-            self.skipTest("bin/obsidian-core returned non-zero")
+            self.skipTest("bin/astren-core returned non-zero")
 
         with tempfile.TemporaryDirectory() as tmp:
             bdir = Path(tmp) / "backups"
@@ -546,15 +540,15 @@ class TestV21DiscordRPCAndGitHubUpdater(unittest.TestCase):
         from launcher.updater import check_for_launcher_update, parse_semver
 
         self.assertEqual(parse_semver("v2.4.0"), (2, 4, 0))
-        self.assertGreater(parse_semver("v2.5.0"), parse_semver("2.4.0"))
+        self.assertGreater(parse_semver("v1.0.0"), parse_semver("0.9.0"))
         self.assertEqual(parse_semver("V2.3"), (2, 3, 0))
 
         fake_latest = mock.MagicMock()
         fake_latest.status_code = 200
         fake_latest.json.return_value = {
-            "tag_name": "v2.4.0",
-            "name": "Obsidian Client v2.4.0",
-            "html_url": "https://github.com/omar9devx/obsidian-client/releases/tag/v2.4.0",
+            "tag_name": "v1.0.0",
+            "name": "Astren Client v2.4.0",
+            "html_url": "https://github.com/omar9devx/astren-client/releases/tag/v2.4.0",
             "body": "Latest",
             "assets": [],
         }
@@ -566,14 +560,14 @@ class TestV21DiscordRPCAndGitHubUpdater(unittest.TestCase):
         fake_newer = mock.MagicMock()
         fake_newer.status_code = 200
         fake_newer.json.return_value = {
-            "tag_name": "v2.5.0",
-            "name": "Obsidian Client v2.4.0",
-            "html_url": "https://github.com/omar9devx/obsidian-client/releases/tag/v2.4.0",
+            "tag_name": "v1.1.0",
+            "name": "Astren Client v2.4.0",
+            "html_url": "https://github.com/omar9devx/astren-client/releases/tag/v2.4.0",
             "body": "Faster!",
             "assets": [
                 {
-                    "name": "ObsidianClient-x86_64.AppImage",
-                    "browser_download_url": "https://github.com/omar9devx/obsidian-client/releases/download/v2.4.0/ObsidianClient-x86_64.AppImage",
+                    "name": "AstrenClient-x86_64.AppImage",
+                    "browser_download_url": "https://github.com/omar9devx/astren-client/releases/download/v2.4.0/AstrenClient-x86_64.AppImage",
                     "size": 123456,
                 }
             ],
@@ -582,7 +576,7 @@ class TestV21DiscordRPCAndGitHubUpdater(unittest.TestCase):
             res_new = check_for_launcher_update()
         self.assertFalse(res_new["up_to_date"])
         self.assertTrue(res_new["update_available"])
-        self.assertEqual(res_new["latest_version"], "2.5.0")
+        self.assertEqual(res_new["latest_version"], "1.1.0")
 
 
 
@@ -590,20 +584,20 @@ class TestV21DiscordRPCAndGitHubUpdater(unittest.TestCase):
         from launcher.updater import _build_windows_portable_swap_script, _select_platform_asset
 
         assets = [
-            {"name": "ObsidianClient-Setup-2.4.0.exe", "browser_download_url": "https://github.com/x/Setup.exe"},
-            {"name": "ObsidianClient.exe", "browser_download_url": "https://github.com/x/ObsidianClient.exe"},
-            {"name": "ObsidianClient-x86_64.AppImage", "browser_download_url": "https://github.com/x/Obsidian.AppImage"},
+            {"name": "AstrenClient-Setup-2.4.0.exe", "browser_download_url": "https://github.com/x/Setup.exe"},
+            {"name": "AstrenClient.exe", "browser_download_url": "https://github.com/x/AstrenClient.exe"},
+            {"name": "AstrenClient-x86_64.AppImage", "browser_download_url": "https://github.com/x/Obsidian.AppImage"},
         ]
         portable_pick = _select_platform_asset(assets, is_win=True, win_installed=False)
         setup_pick = _select_platform_asset(assets, is_win=True, win_installed=True)
         linux_pick = _select_platform_asset(assets, is_win=False, is_mac=False)
-        self.assertEqual(portable_pick["name"], "ObsidianClient.exe")
-        self.assertEqual(setup_pick["name"], "ObsidianClient-Setup-2.4.0.exe")
-        self.assertEqual(linux_pick["name"], "ObsidianClient-x86_64.AppImage")
+        self.assertEqual(portable_pick["name"], "AstrenClient.exe")
+        self.assertEqual(setup_pick["name"], "AstrenClient-Setup-2.4.0.exe")
+        self.assertEqual(linux_pick["name"], "AstrenClient-x86_64.AppImage")
 
-        bat = _build_windows_portable_swap_script(Path("C:/tmp/new.exe"), Path("C:/Portable/ObsidianClient.exe"), 4242)
+        bat = _build_windows_portable_swap_script(Path("C:/tmp/new.exe"), Path("C:/Portable/AstrenClient.exe"), 4242)
         self.assertIn("4242", bat)
-        self.assertIn('move /Y "C:/tmp/new.exe" "C:/Portable/ObsidianClient.exe"', bat)
+        self.assertIn('move /Y "C:/tmp/new.exe" "C:/Portable/AstrenClient.exe"', bat)
         self.assertIn('del "%~f0"', bat)
 
 
@@ -638,7 +632,7 @@ class TestV21DiscordRPCAndGitHubUpdater(unittest.TestCase):
 
         cargo_toml = (ROOT / "rust_core" / "Cargo.toml").read_text(encoding="utf-8")
         self.assertIn('lto = "thin"', cargo_toml)
-        self.assertIn("codegen-units = 8", cargo_toml)
+        self.assertIn("codegen-units = 4", cargo_toml)
 
         reqs = (ROOT / "requirements.txt").read_text(encoding="utf-8")
         self.assertNotIn("PySide6>=", reqs)
@@ -653,14 +647,14 @@ class TestV21DiscordRPCAndGitHubUpdater(unittest.TestCase):
         self.assertNotIn('data-tab="shiftgui"', html)
         self.assertIn('data-tab="mods"', html)
         self.assertIn('data-tab="modpacks"', html)
-        self.assertIn('id="obsidian-rail-tooltip"', html)
+        self.assertIn('id="astren-rail-tooltip"', html)
 
         js = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
         self.assertIn("function wireRailTooltipPortal()", js)
         self.assertIn('tabId === "mods"', js)
 
         css = (ROOT / "ui" / "styles.css").read_text(encoding="utf-8")
-        self.assertIn(".obsidian-floating-tooltip", css)
+        self.assertIn(".astren-floating-tooltip", css)
         self.assertIn("z-index: 999999", css)
         self.assertIn("[hidden] { display: none !important; }", css)
 
@@ -676,7 +670,7 @@ class TestV21DiscordRPCAndGitHubUpdater(unittest.TestCase):
 
         rs = (ROOT / "rust_core" / "src" / "main.rs").read_text(encoding="utf-8")
         self.assertIn('"verify-dir"', rs)
-        spec = (ROOT / "ObsidianClient.spec").read_text(encoding="utf-8")
+        spec = (ROOT / "AstrenClient.spec").read_text(encoding="utf-8")
         self.assertIn("optimize=2", spec)
 
 
@@ -700,8 +694,8 @@ class TestV21DiscordRPCAndGitHubUpdater(unittest.TestCase):
         self.assertIn("altTabs", js)
         self.assertIn("_hudModCount", js)
         self.assertIn(".drawer-quick-perf-row", css)
-        spec = (ROOT / "ObsidianClient.spec").read_text(encoding="utf-8")
-        nsi = (ROOT / "installer" / "ObsidianClientSetup.nsi").read_text(encoding="utf-8")
+        spec = (ROOT / "AstrenClient.spec").read_text(encoding="utf-8")
+        nsi = (ROOT / "installer" / "AstrenClientSetup.nsi").read_text(encoding="utf-8")
         self.assertIn("upx=False", spec)
         self.assertIn("installer/version_info.txt", spec)
         self.assertTrue((ROOT / "installer" / "version_info.txt").exists())
@@ -711,8 +705,8 @@ class TestV21DiscordRPCAndGitHubUpdater(unittest.TestCase):
         for pid in ("pvp_pro", "smp_shaders", "potato_ultra"):
             self.assertIn(pid, LauncherEngine.PLAYSTYLE_PACKS)
             self.assertTrue(LauncherEngine.PLAYSTYLE_PACKS[pid]["mods"])
-        self.assertIn('id="home-quickplay-strip"', html)
-        self.assertIn('id="btn-home-quick-join"', html)
+        self.assertNotIn('id="home-quickplay-strip"', html)
+        self.assertNotIn('id="btn-home-quick-join"', html)
         self.assertIn('data-playstyle-pack="pvp_pro"', html)
         self.assertIn("playstyle_pack_done", js)
         from launcher.fps_optimizer import AIKAR_FLAGS, FPS_FLAGS

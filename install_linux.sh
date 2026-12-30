@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Obsidian Client v2 — One-Command Linux Installer (Ubuntu/Debian/Fedora/Arch)
+# Astren Client v2 — One-Command Linux Installer (Ubuntu/Debian/Fedora/Arch)
 # ==============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-echo "🐧 Installing Obsidian Client dependencies for Linux..."
+echo "🐧 Installing Astren Client dependencies for Linux..."
 
 if command -v apt-get >/dev/null 2>&1; then
   sudo apt-get update
@@ -34,18 +34,18 @@ pip install -r requirements.txt
 
 # Register desktop menu shortcut
 mkdir -p "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/256x256/apps"
-cp -f ui/icons/obsidian-256.png "$HOME/.local/share/icons/hicolor/256x256/apps/obsidian-client.png"
+cp -f ui/icons/astren-256.png "$HOME/.local/share/icons/hicolor/256x256/apps/astren-client.png"
 python3 - "$SCRIPT_DIR" << 'PYEOF'
 import sys
 from pathlib import Path
 script_dir = sys.argv[1]
-tpl = Path("assets/obsidian-client.desktop").read_text(encoding="utf-8")
-out = tpl.replace("Exec=ObsidianClient", f'Exec="{script_dir}/run_linux.sh"')
-Path.home().joinpath(".local/share/applications/obsidian-client.desktop").write_text(out, encoding="utf-8")
+tpl = Path("assets/astren-client.desktop").read_text(encoding="utf-8")
+out = tpl.replace("Exec=AstrenClient", f'Exec="{script_dir}/run_linux.sh"')
+Path.home().joinpath(".local/share/applications/astren-client.desktop").write_text(out, encoding="utf-8")
 PYEOF
 chmod +x START-HERE.sh run_linux.sh build_appimage.sh
 
-echo "✅ Obsidian Client is ready! Launch anytime with: ./run_linux.sh"
+echo "✅ Astren Client is ready! Launch anytime with: ./run_linux.sh"
 echo "📦 To build a portable .AppImage: ./build_appimage.sh"
 
 # Optional native Rust accelerator build when cargo is installed

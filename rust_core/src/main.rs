@@ -5,6 +5,11 @@ mod jvm_engine;
 mod mc_resolver;
 mod mod_configs;
 mod ui_engine;
+mod horizon_engine;
+mod launch_engine;
+mod shifter_engine;
+mod mod_conflict_engine;
+mod astren_launch;
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -80,7 +85,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 fn sha1_hex(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha1::new();
-    let mut buf = [0u8; 131072];
+    let mut buf = [0u8; 262144];
     loop {
         let n = file.read(&mut buf)?;
         if n == 0 {
@@ -161,7 +166,7 @@ fn download_one(
             Ok(resp) => {
                 let mut reader = resp.into_reader();
                 let raw_out = File::create(&part_path).map_err(|e| e.to_string())?;
-                let mut out = BufWriter::with_capacity(262144, raw_out);
+                let mut out = BufWriter::with_capacity(524288, raw_out);
                 let mut hasher = expected_sha1.map(|_| Sha1::new());
                 let mut local_bytes: u64 = 0;
                 let mut read_ok = true;
@@ -298,7 +303,7 @@ fn cmd_download_batch(args: &[String]) {
             .timeout_read(Duration::from_secs(30))
             .max_idle_connections(active_workers * 2)
             .max_idle_connections_per_host(active_workers)
-            .user_agent("ObsidianClient-RustCore/2.4.0")
+            .user_agent("AstrenClient-RustCore/1.0.0")
             .build(),
     );
 
@@ -344,7 +349,7 @@ fn cmd_download_batch(args: &[String]) {
         let cancel_flag = Arc::clone(&cancel_flag);
         let agent = Arc::clone(&agent);
         handles.push(thread::spawn(move || {
-            let mut io_buf = vec![0u8; 262144];
+            let mut io_buf = vec![0u8; 524288];
             loop {
                 if cancel_flag.load(Ordering::Relaxed) {
                     break;
@@ -853,7 +858,7 @@ fn cmd_fetch_url(args: &[String]) {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_millis(6000.min(timeout_ms)))
         .timeout_read(Duration::from_millis(timeout_ms))
-        .user_agent("ObsidianClient/2.4.0 (Rust-Core)")
+        .user_agent("AstrenClient/1.0.0 (Rust-Core)")
         .build();
     match agent.get(&url).call() {
         Ok(resp) => {
@@ -1617,9 +1622,9 @@ fn cmd_analyze_crash(args: &[String]) {
         (
             &["unrecognized vm option", "could not create the java virtual machine"],
             "Invalid JVM Argument",
-            "A custom JVM flag is unsupported by the selected Java version. Switch JVM Preset to 'Obsidian Ultra FPS'.",
+            "A custom JVM flag is unsupported by the selected Java version. Switch JVM Preset to 'Astren Ultra FPS'.",
             "reset_jvm",
-            "Reset JVM to Obsidian Ultra",
+            "Reset JVM to Astren Ultra",
         ),
         (
             &["invalid session", "session id is invalid", "failed to verify username", "authentication servers are down"],
@@ -2763,47 +2768,75 @@ fn detect_gpu_native() -> serde_json::Value {
             }
         }
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(target_os = "windows")]
     {
-        if env::consts::ARCH == "aarch64" {
-            name = "Apple Silicon GPU".to_string();
-        } else {
-            name = "macOS GPU".to_string();
+        let mut names: Vec<String> = Vec::new();
+        for (prog, args) in [
+            ("powershell", vec!["-NoProfile", "-NonInteractive", "-Command", "(Get-CimInstance Win32_VideoController).Name"]),
+            ("wmic", vec!["path", "win32_VideoController", "get", "name"]),
+        ] {
+            if let Ok(out) = std::process::Command::new(prog).args(&args).output() {
+                if out.status.success() {
+                    for ln in String::from_utf8_lossy(&out.stdout).lines() {
+                        let t = ln.trim();
+                        if !t.is_empty() && !t.eq_ignore_ascii_case("name") {
+                            names.push(t.to_string());
+                        }
+                    }
+                    if !names.is_empty() {
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(best) = names.iter().find(|n| {
+            let nl = n.to_lowercase();
+            nl.contains("nvidia") || nl.contains("geforce") || nl.contains("rtx") || nl.contains("gtx")
+                || nl.contains("radeon rx") || nl.contains("radeon pro") || nl.contains("arc b") || nl.contains("arc a")
+        }).or_else(|| names.first()) {
+            name = best.clone();
         }
     }
-    let low = name.to_lowercase();
-    let vendor = if low.contains("nvidia") || low.contains("geforce") || low.contains("rtx") || low.contains("gtx") {
-        "nvidia"
-    } else if low.contains("amd") || low.contains("radeon") || low.contains("vega") {
-        "amd"
-    } else if low.contains("intel") || low.contains("uhd") || low.contains("iris") || low.contains("arc") {
-        "intel"
-    } else if low.contains("apple") {
-        "apple"
-    } else {
-        "unknown"
-    };
-    let supports_nvidium = vendor == "nvidia"
-        && (low.contains("rtx") || low.contains("1650") || low.contains("1660") || low.contains("gtx 16"));
-    let gpu_class = if vendor == "nvidia" && low.contains("rtx") {
-        "dedicated_high"
-    } else if vendor == "amd" && (low.contains("rx 67") || low.contains("rx 68") || low.contains("rx 69") || low.contains("rx 77") || low.contains("rx 78") || low.contains("rx 79")) {
-        "dedicated_high"
-    } else if vendor == "nvidia" || (vendor == "amd" && low.contains("rx ")) || (vendor == "intel" && low.contains("arc")) {
-        "dedicated_mid"
-    } else if vendor == "apple" || low.contains("iris xe") || low.contains("680m") || low.contains("780m") {
-        "integrated_modern"
-    } else {
-        "integrated_weak"
-    };
-    let recommends_vulkan = (vendor == "amd" || vendor == "intel") && gpu_class != "dedicated_high";
-    serde_json::json!({
-        "name": name,
-        "vendor": vendor,
-        "gpu_class": gpu_class,
-        "supports_nvidium": supports_nvidium,
-        "recommends_vulkan": recommends_vulkan
-    })
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("sysctl").args(["-n", "machdep.cpu.brand_string"]).output() {
+            if out.status.success() {
+                let brand = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if brand.to_lowercase().contains("apple") {
+                    name = format!("{} GPU", brand);
+                }
+            }
+        }
+        if name == "Unknown GPU" {
+            if let Ok(out) = std::process::Command::new("system_profiler").args(["SPDisplaysDataType"]).output() {
+                if out.status.success() {
+                    let mut chips: Vec<String> = Vec::new();
+                    for line in String::from_utf8_lossy(&out.stdout).lines() {
+                        if let Some(pos) = line.to_lowercase().find("chipset model:") {
+                            let val = line[pos + 14..].trim();
+                            if !val.is_empty() {
+                                chips.push(val.to_string());
+                            }
+                        }
+                    }
+                    if let Some(best) = chips.iter().find(|c| {
+                        let cl = c.to_lowercase();
+                        cl.contains("apple") || cl.contains("radeon") || cl.contains("amd") || cl.contains("nvidia")
+                    }).or_else(|| chips.first()) {
+                        name = best.clone();
+                    }
+                }
+            }
+        }
+        if name == "Unknown GPU" {
+            name = if env::consts::ARCH == "aarch64" {
+                "Apple Silicon GPU".to_string()
+            } else {
+                "macOS GPU".to_string()
+            };
+        }
+    }
+    hardware_engine::classify_gpu(&name)
 }
 
 fn cmd_detect_gpu(_args: &[String]) {
@@ -2868,36 +2901,86 @@ fn cmd_audit_assets(args: &[String]) {
         }
     };
 
-    let mut total: u64 = 0;
-    let mut valid: u64 = 0;
-    let mut missing: Vec<String> = Vec::new();
-    let mut corrupted: Vec<String> = Vec::new();
+    let total: u64 = objects.len() as u64;
+    let work_items: Vec<(String, Option<u64>)> = objects
+        .values()
+        .filter_map(|entry| {
+            let hash = entry.get("hash").and_then(|v| v.as_str())?;
+            if hash.len() < 2 {
+                return None;
+            }
+            Some((hash.to_string(), entry.get("size").and_then(|v| v.as_u64())))
+        })
+        .collect();
 
-    for (_asset_name, entry) in objects {
-        total += 1;
-        let hash = match entry.get("hash").and_then(|v| v.as_str()) {
-            Some(h) if h.len() >= 2 => h,
-            _ => continue,
-        };
-        let exp_size = entry.get("size").and_then(|v| v.as_u64());
-        let p = obj_dir.join(&hash[..2]).join(hash);
-        match fs::metadata(&p) {
-            Ok(meta) if meta.is_file() => {
-                let size_ok = exp_size.map(|es| meta.len() == es).unwrap_or(true);
-                if !size_ok {
-                    corrupted.push(hash.to_string());
-                } else if check_sha1 {
-                    match sha1_hex(&p) {
-                        Ok(actual) if actual.eq_ignore_ascii_case(hash) => valid += 1,
-                        _ => corrupted.push(hash.to_string()),
+    let workers = thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 12)
+        .min(work_items.len().max(1));
+
+    let items_arc = Arc::new(work_items);
+    let obj_dir_arc = Arc::new(obj_dir.to_path_buf());
+    let next_idx = Arc::new(AtomicUsize::new(0));
+    let valid_cnt = Arc::new(AtomicU64::new(0));
+    let missing_arc: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let corrupted_arc: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+
+    let mut handles = Vec::with_capacity(workers);
+    for _ in 0..workers {
+        let items_c = Arc::clone(&items_arc);
+        let dir_c = Arc::clone(&obj_dir_arc);
+        let idx_c = Arc::clone(&next_idx);
+        let valid_c = Arc::clone(&valid_cnt);
+        let miss_c = Arc::clone(&missing_arc);
+        let corr_c = Arc::clone(&corrupted_arc);
+        handles.push(thread::spawn(move || {
+            let mut local_valid: u64 = 0;
+            let mut local_missing: Vec<String> = Vec::new();
+            let mut local_corrupted: Vec<String> = Vec::new();
+            loop {
+                let i = idx_c.fetch_add(1, Ordering::Relaxed);
+                if i >= items_c.len() {
+                    break;
+                }
+                let (ref hash, exp_size) = items_c[i];
+                let p = dir_c.join(&hash[..2]).join(hash);
+                match fs::metadata(&p) {
+                    Ok(meta) if meta.is_file() => {
+                        let size_ok = exp_size.map(|es| meta.len() == es).unwrap_or(true);
+                        if !size_ok {
+                            local_corrupted.push(hash.clone());
+                        } else if check_sha1 {
+                            match sha1_hex(&p) {
+                                Ok(actual) if actual.eq_ignore_ascii_case(hash) => local_valid += 1,
+                                _ => local_corrupted.push(hash.clone()),
+                            }
+                        } else {
+                            local_valid += 1;
+                        }
                     }
-                } else {
-                    valid += 1;
+                    _ => local_missing.push(hash.clone()),
                 }
             }
-            _ => missing.push(hash.to_string()),
-        }
+            valid_c.fetch_add(local_valid, Ordering::Relaxed);
+            if !local_missing.is_empty() {
+                if let Ok(mut g) = miss_c.lock() {
+                    g.extend(local_missing);
+                }
+            }
+            if !local_corrupted.is_empty() {
+                if let Ok(mut g) = corr_c.lock() {
+                    g.extend(local_corrupted);
+                }
+            }
+        }));
     }
+    for h in handles {
+        let _ = h.join();
+    }
+    let valid = valid_cnt.load(Ordering::Relaxed);
+    let missing = missing_arc.lock().map(|g| g.clone()).unwrap_or_default();
+    let corrupted = corrupted_arc.lock().map(|g| g.clone()).unwrap_or_default();
 
     println!(
         "{}",
@@ -3004,7 +3087,7 @@ fn cmd_parse_mrpack(args: &[String]) {
 fn cmd_bench_disk(args: &[String]) {
     let dir_arg = args.first().map(PathBuf::from).unwrap_or_else(env::temp_dir);
     let _ = fs::create_dir_all(&dir_arg);
-    let probe = dir_arg.join(".obsidian_disk_bench.tmp");
+    let probe = dir_arg.join(".astren_disk_bench.tmp");
     let block = vec![0xA5u8; 65536];
     let total_bytes: u64 = 4 * 1024 * 1024;
     let t0 = Instant::now();
@@ -3175,7 +3258,7 @@ fn cmd_batch_exec(args: &[String]) {
         let cmd = task.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
         match cmd {
             "detect-gpu" => results.push(detect_gpu_native()),
-            "version" => results.push(serde_json::json!({"name": "obsidian-core", "version": "2.4.0", "engine": "rust"})),
+            "version" => results.push(serde_json::json!({"name": "astren-core", "version": "1.0.0", "engine": "rust"})),
             "read-options" => {
                 let p = task.get("path").and_then(|v| v.as_str()).unwrap_or("");
                 let mut map = serde_json::Map::new();
@@ -3197,11 +3280,65 @@ fn cmd_batch_exec(args: &[String]) {
     println!("{}", serde_json::json!({ "ok": true, "results": results }));
 }
 
+fn cmd_daemon() {
+    use std::io::{BufRead, Write};
+    let stdin = io::stdin();
+    let mut stdout = io::stdout();
+    for line_res in stdin.lock().lines() {
+        let Ok(line) = line_res else { break };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed == "quit" || trimmed == "exit" {
+            break;
+        }
+        let parsed: Result<serde_json::Value, _> = serde_json::from_str(trimmed);
+        match parsed {
+            Ok(val) => {
+                if val.get("ping").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    let _ = writeln!(stdout, r#"{{"pong":true,"engine":"rust"}}"#);
+                    let _ = stdout.flush();
+                    continue;
+                }
+                let req_args: Vec<String> = val
+                    .get("args")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if req_args.is_empty() || !dispatch_command(&req_args) {
+                    let _ = writeln!(stdout, r#"{{"ok":false,"error":"unknown_command"}}"#);
+                }
+                let _ = stdout.flush();
+            }
+            Err(_) => {
+                let _ = writeln!(stdout, r#"{{"ok":false,"error":"invalid_json"}}"#);
+                let _ = stdout.flush();
+            }
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
+    if args.first().map(|s| s.as_str()) == Some("daemon") {
+        cmd_daemon();
+        return;
+    }
+    if !dispatch_command(&args) {
+        eprintln!("Usage: astren-core <daemon|version|horizon-detect|horizon-perf-env|horizon-tune-options|horizon-search-mods|download-batch|ping-servers|scan-mods|...>");
+        std::process::exit(1);
+    }
+}
+
+fn dispatch_command(args: &[String]) -> bool {
     match args.first().map(|s| s.as_str()) {
         Some("version") => {
-            println!(r#"{{"name":"obsidian-core","version":"2.4.0","engine":"rust","capabilities":["download-batch","ping-servers","scan-mods","verify-files","fetch-url","hash-file","hash-batch","scan-packs","scan-worlds","archive-dir","safe-extract-zip","extract-natives","dir-stats","analyze-crash","clean-cache","scan-screenshots","tune-options","system-info","check-java-installs","prune-backups","verify-dir","dedup-mods","search-logs","sha256-verify","scan-instances","parse-servers-dat","detect-gpu","read-options","audit-assets","parse-mrpack","bench-disk","diff-dirs","scan-saves-size","batch-exec","build-jvm-args","hardware-profile","tune-mod-configs","resolve-version","modrinth-search","modrinth-resolve-batch","build-diagnostics","ui-rank-palette","ui-filter-versions","ui-filter-mods","ui-format-console","ui-format-stats"]}}"#);
+            println!(r#"{{"name":"astren-core","version":"1.0.0","engine":"rust","capabilities":["download-batch","ping-servers","scan-mods","verify-files","fetch-url","hash-file","hash-batch","scan-packs","scan-worlds","archive-dir","safe-extract-zip","extract-natives","dir-stats","analyze-crash","clean-cache","scan-screenshots","tune-options","system-info","check-java-installs","prune-backups","verify-dir","dedup-mods","search-logs","sha256-verify","scan-instances","parse-servers-dat","detect-gpu","read-options","audit-assets","parse-mrpack","bench-disk","diff-dirs","scan-saves-size","batch-exec","build-jvm-args","hardware-profile","tune-mod-configs","resolve-version","modrinth-search","modrinth-resolve-batch","build-diagnostics","ui-rank-palette","ui-filter-versions","ui-filter-mods","ui-format-console","ui-format-stats","shifter-fingerprint","shifter-heal-keybinds","shifter-resolve-jar","shifter-find-javac","detect-mod-conflicts","bench-cpu-quick","daemon","horizon-detect","horizon-perf-env","horizon-tune-options","horizon-search-mods","build-launch-cmd","preflight-audit","discover-java","check-github-release"]}}"#);
         }
         Some("download-batch") => cmd_download_batch(&args[1..]),
         Some("ping-servers") => cmd_ping_servers(&args[1..]),
@@ -3249,11 +3386,28 @@ fn main() {
         Some("ui-filter-mods") => ui_engine::cmd_ui_filter_mods(&args[1..]),
         Some("ui-format-console") => ui_engine::cmd_ui_format_console(&args[1..]),
         Some("ui-format-stats") => ui_engine::cmd_ui_format_stats(&args[1..]),
-        _ => {
-            eprintln!("Usage: obsidian-core <version|download-batch|ping-servers|scan-mods|verify-files|fetch-url|hash-file|hash-batch|scan-packs|scan-worlds|archive-dir|safe-extract-zip|extract-natives|dir-stats|analyze-crash|clean-cache|scan-screenshots|tune-options|system-info|check-java-installs|prune-backups|verify-dir|dedup-mods|search-logs|sha256-verify|scan-instances|parse-servers-dat>");
-            std::process::exit(1);
-        }
+        Some("shifter-fingerprint") => shifter_engine::cmd_shifter_fingerprint(&args[1..]),
+        Some("shifter-heal-keybinds") => shifter_engine::cmd_shifter_heal_keybinds(&args[1..]),
+        Some("shifter-resolve-jar") => shifter_engine::cmd_shifter_resolve_jar(&args[1..]),
+        Some("shifter-find-javac") => shifter_engine::cmd_shifter_find_javac(&args[1..]),
+        Some("detect-mod-conflicts") => mod_conflict_engine::cmd_detect_mod_conflicts(&args[1..]),
+        Some("bench-cpu-quick") => mod_conflict_engine::cmd_bench_cpu_quick(&args[1..]),
+        Some("horizon-detect") => horizon_engine::cmd_horizon_detect(&args[1..]),
+        Some("horizon-perf-env") => horizon_engine::cmd_horizon_perf_env(&args[1..]),
+        Some("horizon-tune-options") => horizon_engine::cmd_horizon_tune_options(&args[1..]),
+        Some("horizon-search-mods") => horizon_engine::cmd_horizon_search_mods(&args[1..]),
+        Some("build-launch-cmd") => launch_engine::cmd_build_launch_cmd(&args[1..]),
+        Some("preflight-audit") => launch_engine::cmd_preflight_audit(&args[1..]),
+        Some("discover-java") => launch_engine::cmd_discover_java(&args[1..]),
+        Some("check-github-release") => launch_engine::cmd_check_github_release(&args[1..]),
+        Some("astren-launch-info") => astren_launch::cmd_info(&args[1..]),
+        Some("astren-launch-plan") => astren_launch::cmd_plan(&args[1..]),
+        Some("astren-launch-install") => astren_launch::cmd_install(&args[1..]),
+        Some("astren-launch-verify") => astren_launch::cmd_verify(&args[1..]),
+        Some("astren-launch-cmd") => astren_launch::cmd_build_cmd(&args[1..]),
+        _ => return false,
     }
+    true
 }
 
 #[cfg(test)]
@@ -3315,9 +3469,9 @@ mod tests {
     #[test]
     fn test_parse_sha256_manifest_for_file() {
         let digest = "a".repeat(64);
-        let manifest = format!("{}  ObsidianClient-Setup-2.4.0.exe\n", digest);
+        let manifest = format!("{}  AstrenClient-Setup-1.0.0.exe\n", digest);
         assert_eq!(
-            parse_sha256_manifest_for_file(&manifest, "ObsidianClient-Setup-2.4.0.exe"),
+            parse_sha256_manifest_for_file(&manifest, "AstrenClient-Setup-1.0.0.exe"),
             Some(digest)
         );
         assert_eq!(parse_sha256_manifest_for_file(&manifest, "other.exe"), None);

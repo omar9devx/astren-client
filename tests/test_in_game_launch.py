@@ -21,15 +21,15 @@ class InGameLaunchTest(unittest.TestCase):
             obj._log = lambda *args, **kwargs: None
             opts = {}
 
-            def make_command(version, directory, options):
-                opts.update(options)
-                return ["java"]
+            def make_command(self_al, payload, options=None):
+                if options:
+                    opts.update(options)
+                return {"ok": True, "cmd": ["java"], "missing_libs": []}
 
-            lib = SimpleNamespace(command=SimpleNamespace(get_minecraft_command=make_command))
-            with patch.object(engine, "MINECRAFT_DIR", Path(tmp)), patch.object(engine, "_mll", return_value=lib):
-                plan = obj.build_launch_command("1.21.4", "vanilla")
+            with patch.object(engine, "MINECRAFT_DIR", Path(tmp)), patch.object(engine.AstrenLaunch, "build_launch_command", make_command):
+                plan = obj.build_launch_command("1.21.4", "fabric")
             self.assertFalse(plan["native_gui"])
             self.assertFalse(plan["internal_mod_active"])
             self.assertNotIn("-Dobsidian.native_gui=true", opts["jvmArguments"])
             self.assertFalse(any(a.startswith("-javaagent:") for a in opts["jvmArguments"]))
-            self.assertFalse((Path(tmp) / "mods" / "obsidianclient-core-internal.jar").exists())
+            self.assertFalse((Path(tmp) / "mods" / "astrenclient-core-internal.jar").exists())

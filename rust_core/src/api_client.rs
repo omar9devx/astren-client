@@ -5,12 +5,17 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-fn http_get_json(url: &str, timeout_ms: u64) -> Result<Value, String> {
-    let agent = ureq::AgentBuilder::new()
+fn build_pooled_agent(timeout_ms: u64, max_idle: usize) -> ureq::Agent {
+    ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_millis(timeout_ms.min(8000)))
         .timeout_read(Duration::from_millis(timeout_ms))
-        .user_agent("ObsidianClient/2.4.0 (Rust Native Core)")
-        .build();
+        .max_idle_connections(max_idle.max(4))
+        .max_idle_connections_per_host(max_idle.max(4))
+        .user_agent("AstrenClient/1.0.0 (Rust Native Core)")
+        .build()
+}
+
+fn http_get_json_with_agent(agent: &ureq::Agent, url: &str) -> Result<Value, String> {
     let resp = agent
         .get(url)
         .call()
@@ -19,6 +24,11 @@ fn http_get_json(url: &str, timeout_ms: u64) -> Result<Value, String> {
         .into_string()
         .map_err(|e| format!("Body read error: {}", e))?;
     serde_json::from_str(&body).map_err(|e| format!("JSON parse error: {}", e))
+}
+
+fn http_get_json(url: &str, timeout_ms: u64) -> Result<Value, String> {
+    let agent = build_pooled_agent(timeout_ms, 4);
+    http_get_json_with_agent(&agent, url)
 }
 
 fn url_encode_simple(s: &str) -> String {
@@ -67,9 +77,10 @@ pub fn cmd_modrinth_resolve_batch(args: &[String]) {
         }
     };
 
+    let workers = slugs.len().clamp(1, 10);
     let queue = Arc::new(Mutex::new(slugs));
     let results: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
-    let workers = 6usize;
+    let shared_agent = build_pooled_agent(10000, workers * 2);
     let mut handles = Vec::with_capacity(workers);
 
     for _ in 0..workers {
@@ -77,6 +88,7 @@ pub fn cmd_modrinth_resolve_batch(args: &[String]) {
         let res = Arc::clone(&results);
         let mv = mc_ver.clone();
         let ld = loader.clone();
+        let agent = shared_agent.clone();
         handles.push(thread::spawn(move || loop {
             let slug = {
                 let mut guard = match q.lock() {
@@ -94,7 +106,7 @@ pub fn cmd_modrinth_resolve_batch(args: &[String]) {
                 url_encode_simple(&mv),
                 url_encode_simple(&ld)
             );
-            if let Ok(Value::Array(versions)) = http_get_json(&url, 10000) {
+            if let Ok(Value::Array(versions)) = http_get_json_with_agent(&agent, &url) {
                 if let Some(first) = versions.first() {
                     if let Some(files) = first.get("files").and_then(|f| f.as_array()) {
                         let primary = files

@@ -26,15 +26,15 @@ class TestCodexAuditFixes(unittest.TestCase):
         # Missing SHA-256 on official repo URL must be rejected
         with self.assertRaises(ValueError):
             updater.apply_launcher_update(
-                "https://github.com/omar9devx/obsidian-client/releases/download/v2.4/ObsidianClient.AppImage",
-                "ObsidianClient.AppImage",
+                "https://github.com/omar9devx/astren-client/releases/download/v2.4/AstrenClient.AppImage",
+                "AstrenClient.AppImage",
                 expected_sha256="",
             )
         # Invalid short SHA-256 must be rejected
         with self.assertRaises(ValueError):
             updater.apply_launcher_update(
-                "https://github.com/omar9devx/obsidian-client/releases/download/v2.4/ObsidianClient.AppImage",
-                "ObsidianClient.AppImage",
+                "https://github.com/omar9devx/astren-client/releases/download/v2.4/AstrenClient.AppImage",
+                "AstrenClient.AppImage",
                 expected_sha256="not-a-hash",
             )
 
@@ -42,16 +42,17 @@ class TestCodexAuditFixes(unittest.TestCase):
         bridge = app_mod.LauncherBridge()
         res_get = bridge.get_shift_gui_config()
         res_save = bridge.save_shift_gui_config({"enabled": True})
-        self.assertTrue(res_get.get("locked"))
-        self.assertFalse(res_get.get("enabled"))
-        self.assertTrue(res_save.get("locked"))
-        self.assertFalse(res_save.get("ok"))
+        # v1.0 replaces dormant legacy Java agent with clean-room MIT AstrenShifter
+        self.assertFalse(res_get.get("locked"))
+        self.assertIn("catalog", res_get)
+        self.assertFalse(res_save.get("locked"))
+        self.assertTrue(res_save.get("ok"))
 
         app_src = Path("app.py").read_text(encoding="utf-8")
         self.assertNotIn("--shift-overlay", app_src)
         self.assertNotIn('"auto_install": True', app_src)
 
-        spec_src = Path("ObsidianClient.spec").read_text(encoding="utf-8")
+        spec_src = Path("AstrenClient.spec").read_text(encoding="utf-8")
         self.assertNotIn("launcher.shift_overlay", spec_src)
         self.assertNotIn('("launcher/assets", "launcher/assets")', spec_src)
 
@@ -148,12 +149,12 @@ class TestCodexAuditFixes(unittest.TestCase):
     def test_10_updater_blocks_path_traversal_urls(self):
         self.assertFalse(
             updater._is_allowed_release_url(
-                "https://github.com/omar9devx/obsidian-client/releases/download/../../../evil/repo/x.AppImage"
+                "https://github.com/omar9devx/astren-client/releases/download/../../../evil/repo/x.AppImage"
             )
         )
         self.assertTrue(
             updater._is_allowed_release_url(
-                "https://github.com/omar9devx/obsidian-client/releases/download/v2.4.1/ObsidianClient.AppImage"
+                "https://github.com/omar9devx/astren-client/releases/download/v2.4.1/AstrenClient.AppImage"
             )
         )
 
@@ -187,7 +188,7 @@ class TestCodexAuditFixes(unittest.TestCase):
 
 
     def test_spec_does_not_exclude_runtime_http_modules(self):
-        spec_text = (Path(__file__).resolve().parent.parent / "ObsidianClient.spec").read_text(encoding="utf-8")
+        spec_text = (Path(__file__).resolve().parent.parent / "AstrenClient.spec").read_text(encoding="utf-8")
         for required_mod in ('"http.server"', '"wsgiref"', '"distutils"'):
             self.assertNotIn(required_mod, spec_text)
 
@@ -221,15 +222,15 @@ class TestCodexAuditFixes(unittest.TestCase):
         with patch("launcher.fps_optimizer.is_windows", return_value=False),              patch("launcher.fps_optimizer.is_macos", return_value=True),              patch("launcher.fps_optimizer.rust_build_jvm_args", return_value=None):
             flags = build_optimized_jvm_args("obsidian_ultra", 21, 1024, 4096)
             self.assertIn("-XstartOnFirstThread", flags)
-            self.assertIn("-Xdock:name=Obsidian Client", flags)
+            self.assertIn("-Xdock:name=Astren Client", flags)
         assets = [
-            {"name": "ObsidianClient-x86_64.AppImage"},
-            {"name": "ObsidianClient-2.4.0-macOS-arm64.dmg"},
-            {"name": "ObsidianClient-2.4.0-macOS-x86_64.dmg"},
+            {"name": "AstrenClient-x86_64.AppImage"},
+            {"name": "AstrenClient-2.4.0-macOS-arm64.dmg"},
+            {"name": "AstrenClient-2.4.0-macOS-x86_64.dmg"},
         ]
-        self.assertEqual(_select_platform_asset(assets, is_win=False, is_mac=True, mac_arch="arm64")["name"], "ObsidianClient-2.4.0-macOS-arm64.dmg")
-        self.assertEqual(_select_platform_asset(assets, is_win=False, is_mac=True, mac_arch="x86_64")["name"], "ObsidianClient-2.4.0-macOS-x86_64.dmg")
-        spec_text = (Path(__file__).resolve().parent.parent / "ObsidianClient.spec").read_text(encoding="utf-8")
+        self.assertEqual(_select_platform_asset(assets, is_win=False, is_mac=True, mac_arch="arm64")["name"], "AstrenClient-2.4.0-macOS-arm64.dmg")
+        self.assertEqual(_select_platform_asset(assets, is_win=False, is_mac=True, mac_arch="x86_64")["name"], "AstrenClient-2.4.0-macOS-x86_64.dmg")
+        spec_text = (Path(__file__).resolve().parent.parent / "AstrenClient.spec").read_text(encoding="utf-8")
         self.assertIn("BUNDLE(", spec_text)
 
 

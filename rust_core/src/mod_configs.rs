@@ -23,7 +23,7 @@ fn write_atomic(target: &Path, content: &str) -> bool {
     if let Some(parent) = target.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let tmp = target.with_extension("obsidian.tmp");
+    let tmp = target.with_extension("astren.tmp");
     if let Ok(mut f) = File::create(&tmp) {
         if f.write_all(content.as_bytes()).is_ok() {
             let _ = f.flush();
@@ -239,17 +239,17 @@ pub fn cmd_tune_mod_configs(args: &[String]) {
 
     write_if_needed(
         "ferritecore-mixin.properties",
-        "# Obsidian Client Rust — FerriteCore\nreplaceNeighborLookup=true\nreplacePropertyMap=true\ncacheMultipartPredicates=true\nmodelSides=true\nthreadedAnvilChunkStorage=true\n".to_string(),
+        "# Astren Client Rust — FerriteCore\nreplaceNeighborLookup=true\nreplacePropertyMap=true\ncacheMultipartPredicates=true\nmodelSides=true\nthreadedAnvilChunkStorage=true\n".to_string(),
     );
 
     write_if_needed(
         "lithium.properties",
-        "# Obsidian Client Rust — Lithium\nmixin.ai.poi=true\nmixin.alloc.chunk_random=true\nmixin.block.hopper=true\nmixin.chunk.palette=true\nmixin.entity.collisions=true\nmixin.math.fast_util=true\n".to_string(),
+        "# Astren Client Rust — Lithium\nmixin.ai.poi=true\nmixin.alloc.chunk_random=true\nmixin.block.hopper=true\nmixin.chunk.palette=true\nmixin.entity.collisions=true\nmixin.math.fast_util=true\n".to_string(),
     );
 
     write_if_needed(
         "modernfix-mixins.properties",
-        "# Obsidian Client Rust — ModernFix\nmixin.perf.dynamic_resources=true\nmixin.perf.faster_item_rendering=true\nmixin.perf.blast_search_trees=true\nmixin.perf.deduplicate_location=true\nmixin.perf.compact_bit_storage=true\nmixin.perf.clear_mixin_classinfo=true\nmixin.perf.state_definition_construct=true\nmixin.perf.thread_priorities=false\n".to_string(),
+        "# Astren Client Rust — ModernFix\nmixin.perf.dynamic_resources=true\nmixin.perf.faster_item_rendering=true\nmixin.perf.blast_search_trees=true\nmixin.perf.deduplicate_location=true\nmixin.perf.compact_bit_storage=true\nmixin.perf.clear_mixin_classinfo=true\nmixin.perf.state_definition_construct=true\nmixin.perf.thread_priorities=false\n".to_string(),
     );
 
     println!(

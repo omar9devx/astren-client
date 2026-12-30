@@ -1,4 +1,4 @@
-"""Skin Studio for Obsidian Client: pixel-art Addons, starter skins, Mojang upload/capes, and Cracked packs/mods."""
+"""Skin Studio for Astren Client: pixel-art Addons, starter skins, Mojang upload/capes, and Cracked packs/mods."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ SKIN_ADDONS: dict[str, dict[str, str]] = {
 }
 
 STARTER_PALETTES: list[tuple[str, str, tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]] = [
-    ("ObsidianHero", "classic", (139, 92, 246), (24, 24, 32), (240, 198, 166)),
+    ("AstrenHero", "classic", (139, 92, 246), (24, 24, 32), (240, 198, 166)),
     ("ArcticPenguin", "slim", (6, 182, 212), (15, 23, 42), (242, 206, 178)),
     ("RoyalKnight", "classic", (139, 92, 246), (39, 39, 48), (224, 178, 146)),
     ("CrimsonAce", "classic", (239, 68, 68), (28, 25, 23), (245, 206, 178)),
@@ -553,7 +553,7 @@ class SkinManager:
                 "supported_formats": [1, 999],
                 "min_format": 1,
                 "max_format": 999,
-                "description": f"Obsidian Client Skin ({skin['name']})",
+                "description": f"Astren Client Skin ({skin['name']})",
             }
         }
         default_names = ("steve", "alex", "ari", "efe", "kai", "makena", "noor", "sunny", "zuri")

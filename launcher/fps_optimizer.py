@@ -1,4 +1,4 @@
-"""Obsidian Client — Modular FPS & Performance Optimization Engine.
+"""Astren Client — Modular FPS & Performance Optimization Engine.
 
 All JVM flag tuning, Linux/GPU launch environment boosters, Minecraft options.txt
 optimization (with automatic .orig.bak/.bak safety backups), and hardware-aware
@@ -46,22 +46,34 @@ AIKAR_FLAGS = [
     "-XX:G1RSetUpdatingPauseTimePercent=5",
     "-XX:SurvivorRatio=32",
     "-XX:SoftRefLRUPolicyMSPerMB=1000",
-            "-XX:CompileThreshold=1500",
+    "-XX:CompileThreshold=1500",
 ]
 
 FPS_FLAGS = [
+    "-XX:+UnlockExperimentalVMOptions",
     "-XX:+UseG1GC",
     "-XX:+ParallelRefProcEnabled",
     "-XX:+AlwaysPreTouch",
     "-XX:+DisableExplicitGC",
+    "-XX:+PerfDisableSharedMem",
     "-XX:+UseStringDeduplication",
-    "-XX:MaxGCPauseMillis=35",
-    "-XX:G1NewSizePercent=25",
+    "-XX:+DoEscapeAnalysis",
+    "-XX:+EliminateAllocations",
+    "-XX:+UseSuperWord",
+    "-XX:+OptimizeStringConcat",
+    "-XX:MaxGCPauseMillis=20",
+    "-XX:G1HeapRegionSize=8M",
+    "-XX:G1NewSizePercent=28",
+    "-XX:G1MaxNewSizePercent=45",
     "-XX:G1ReservePercent=20",
+    "-XX:G1MixedGCCountTarget=8",
+    "-XX:InitiatingHeapOccupancyPercent=20",
+    "-XX:MaxTenuringThreshold=1",
+    "-XX:SurvivorRatio=32",
 ]
 
 from launcher.platform_utils import is_linux, is_windows
-from launcher.rust_bridge import rust_build_jvm_args, rust_tune_mod_configs, rust_tune_options
+from launcher.rust_bridge import rust_build_jvm_args, rust_tune_options
 
 
 def _dedupe_flags(flags: list[str]) -> list[str]:
@@ -90,7 +102,7 @@ def _write_text_atomic(path: Path, text: str) -> None:
 
 
 def _backup_options_file(options_path: Path) -> None:
-    """Preserve original pre-Obsidian options.txt once (.orig.bak) plus latest backup (.bak)."""
+    """Preserve original pre-Astren options.txt once (.orig.bak) plus latest backup (.bak)."""
     if not options_path.is_file():
         return
     orig_bak = options_path.with_name(options_path.name + ".orig.bak")
@@ -120,12 +132,17 @@ def build_optimized_jvm_args(
     custom_args: str = "",
     mc_version: str = "",
 ) -> list[str]:
-    """Build Java-version-safe, zero-crash JVM flags for the selected Obsidian Boost preset."""
+    """Build Java-version-safe, zero-crash JVM flags for the selected Astren Boost preset."""
     safe_max = max(512, int(max_ram_mb))
     safe_min = max(256, min(int(min_ram_mb), safe_max))
-    if (preset or "").lower() not in ("obsidian_lokey", "obsidian_cloor", "obsidian_mini", "obsidian_lite"):
+    if (preset or "").lower() not in ("astren_lokey", "astren_cloor", "astren_mini", "astren_lite", "obsidian_mini", "obsidian_lite"):
         rust_flags = rust_build_jvm_args(preset, java_major, safe_min, safe_max, mc_version=mc_version, custom_args=custom_args, is_win=is_windows(), cores=os.cpu_count() or 4)
         if rust_flags:
+            rust_flags = list(rust_flags)
+            if is_macos():
+                for mac_flag in ("-XstartOnFirstThread", "-Xdock:name=Astren Client", "-Dapple.awt.application.name=Astren Client"):
+                    if mac_flag not in rust_flags:
+                        rust_flags.append(mac_flag)
             return rust_flags
     base = [
         f"-Xms{safe_min}M",
@@ -157,14 +174,20 @@ def build_optimized_jvm_args(
     if is_windows():
         base.extend(["-Dsun.java2d.d3d=false", "-Dsun.java2d.noddraw=true", "-Dsun.java2d.ddoffscreen=false"])
     elif is_macos():
-        base.extend(["-XstartOnFirstThread", "-Xdock:name=Obsidian Client", "-Dapple.awt.application.name=Obsidian Client"])
+        base.extend(["-XstartOnFirstThread", "-Xdock:name=Astren Client", "-Dapple.awt.application.name=Astren Client"])
     if java_major >= 24:
         base.append("-XX:+UseCompactObjectHeaders")
+    if safe_max >= 4096 and java_major >= 17:
+        base.extend(["-XX:+TieredCompilation", "-XX:ReservedCodeCacheSize=512M"])
     if safe_max <= 30720:
         base.append("-XX:+UseCompressedOops")
     if java_major >= 17:
-        base.append("-XX:+SegmentedCodeCache")
-    if (preset or "").lower() not in ("low_end", "extreme_fps", "low_ram", "obsidian_mini", "obsidian_lite", "obsidian_lokey") and 3072 <= safe_max <= 12288:
+        base.extend([
+            "-XX:+SegmentedCodeCache",
+            "-XX:+UseFastUnorderedTimeStamps",
+            "-XX:+AlwaysActAsServerClassMachine",
+        ])
+    if (preset or "").lower() not in ("low_end", "extreme_fps", "low_ram", "astren_mini", "astren_lite", "obsidian_mini", "obsidian_lite", "astren_lokey") and 3072 <= safe_max <= 12288:
         base.append("-XX:+AlwaysPreTouch")
     if java_major <= 8 or _is_classic_mc(mc_version):
         base.extend([
@@ -172,14 +195,14 @@ def build_optimized_jvm_args(
             "-Dfml.ignorePatchDiscrepancies=true",
         ])
 
-    p = (preset or "obsidian_ultra").lower()
+    p = (preset or "astren_ultra").lower()
     if p == "custom":
         try:
             extra = [a for a in shlex.split(custom_args or "") if a]
         except ValueError:
             extra = [a for a in (custom_args or "").split() if a]
         return _dedupe_flags([*base, *extra])
-    if p in ("hyperdrive", "obsidian_ultra"):
+    if p in ("hyperdrive", "astren_ultra", "obsidian_ultra"):
         # High-throughput G1GC tuned for stable frame pacing & zero singleplayer TPS starvation
         _cores = os.cpu_count() or 4
         _pgc = 2 if _cores <= 4 else (4 if _cores <= 8 else min(8, max(4, _cores // 3)))
@@ -209,37 +232,72 @@ def build_optimized_jvm_args(
         if safe_max >= 3072:
             g1_flags.append("-XX:+AlwaysPreTouch")
         return _dedupe_flags(g1_flags)
-    if p == "obsidian_cloor":
-        # Obsidian Cloor v3: Flagship universal adaptive JVM engine engineered to beat both Lokey & stock ZGC.
-        # - Java 21+: Hyper-tuned Generational ZGC (SpikeTolerance=4, SoftMaxHeapSize=95%, ZCollectionInterval=0,
-        #   lean ConcGCThreads, SoftRef=150, NO THP stalls on Linux) + C2 JIT Turbo Inlining & FastTimeStamps.
-        # - Java <=20: Ultra-tuned 8ms G1GC + C2 JIT Turbo Inlining & NUMA allocation.
+    if p == "astren_cloor":
+        # Astren Cloor (v1.0): Flagship Hyper-Turbo Adaptive JVM Engine.
+        # - Java 21+: Zero-overhead Generational ZGC (NO StringDedup/CardMark tax, SpikeTolerance=5,
+        #   SoftMaxHeapSize=92%, lean ConcGCThreads) + C2 Hyper-Inlining + TLAB 256k + Hardware FMA.
+        # - Java <=20: 10ms Ultra-Sliced G1GC + C2 Hyper-Inlining + TLAB 256k + Hardware FMA + NUMA.
         _cores = os.cpu_count() or 4
+        _is_high_end = safe_max >= 6144
+        _ci_threads = max(4, min(12, _cores // 2)) if _cores >= 8 else max(2, min(8, _cores // 2))
+        _tlab_size = "512k" if _is_high_end else "256k"
+        _init_cc = "256M" if _is_high_end else "128M"
+        _res_cc = "768M" if _is_high_end else "512M"
         _c2_turbo = [
+            "-XX:+UnlockExperimentalVMOptions",
+            "-XX:+UnlockDiagnosticVMOptions",
+            "-XX:+AlwaysActAsServerClassMachine",
+            "-XX:+PerfDisableSharedMem",
+            "-XX:+DisableExplicitGC",
             "-XX:+UseNUMA",
             "-XX:+UseFastUnorderedTimeStamps",
+            "-XX:+UseTLAB",
+            "-XX:+ResizeTLAB",
+            f"-XX:TLABSize={_tlab_size}",
+            "-XX:+DoEscapeAnalysis",
+            "-XX:+EliminateAllocations",
+            "-XX:+EliminateLocks",
+            "-XX:+EliminateAutoBox",
+            "-XX:+OptimizeFill",
+            "-XX:+OptimizePtrCompare",
+            "-XX:+UseFMA",
+            "-XX:+SegmentedCodeCache",
+            f"-XX:InitialCodeCacheSize={_init_cc}",
+            f"-XX:ReservedCodeCacheSize={_res_cc}",
+            "-XX:+UseCodeCacheFlushing",
             "-XX:+TieredCompilation",
             "-XX:TieredStopAtLevel=4",
-            "-XX:CompileThresholdScaling=0.8",
+            f"-XX:CICompilerCount={_ci_threads}",
+            "-XX:CompileThresholdScaling=0.6",
+            "-XX:+UseSuperWord",
+            "-XX:+UseVectorCmov",
+            "-XX:+OptimizeStringConcat",
             "-XX:+Inline",
-            "-XX:MaxInlineLevel=15",
-            "-XX:FreqInlineSize=450",
+            "-XX:MaxInlineSize=80",
+            "-XX:InlineSmallCode=3000",
+            "-XX:MaxInlineLevel=18",
+            "-XX:FreqInlineSize=500",
+            "-XX:+UseLoopPredicate",
+            "-XX:+RangeCheckElimination",
+            "-XX:+AggressiveUnboxing",
+            "-XX:LoopUnrollLimit=60",
         ]
         if java_major >= 21 and safe_max >= 256:
-            _soft_mb = min(safe_max, max(safe_min, int((safe_max * 0.95) // 32) * 32))
-            _cgc = max(1, min(3, _cores // 4))
-            _pgc = max(2, min(8, _cores // 2))
+            _soft_mb = min(safe_max, max(safe_min, int((safe_max * 0.92) // 32) * 32))
+            _cgc = max(2, min(4, _cores // 4)) if _cores >= 12 else max(1, min(2, _cores // 4))
+            _pgc = max(4, min(12, _cores // 2)) if _cores >= 12 else max(2, min(8, _cores // 2))
             return _dedupe_flags([
                 *base,
                 "-XX:+UseZGC",
                 *(["-XX:+ZGenerational"] if java_major < 24 else []),
                 "-XX:-ZUncommit",
-                "-XX:ZAllocationSpikeTolerance=4",
+                "-XX:ZAllocationSpikeTolerance=5",
                 "-XX:ZCollectionInterval=0",
+                "-XX:ZMarkStackSpaceLimit=2G",
                 f"-XX:SoftMaxHeapSize={_soft_mb}M",
                 f"-XX:ConcGCThreads={_cgc}",
                 f"-XX:ParallelGCThreads={_pgc}",
-                "-XX:SoftRefLRUPolicyMSPerMB=150",
+                "-XX:SoftRefLRUPolicyMSPerMB=100",
                 "-XX:+AlwaysPreTouch",
                 *_c2_turbo,
             ])
@@ -251,8 +309,9 @@ def build_optimized_jvm_args(
             f"-XX:ParallelGCThreads={_pgc}",
             f"-XX:ConcGCThreads={_cgc}",
             "-XX:+ParallelRefProcEnabled",
-            "-XX:MaxGCPauseMillis=8",
-            "-XX:G1HeapRegionSize=16M" if safe_max >= 6144 else "-XX:G1HeapRegionSize=8M",
+            "-XX:+UseCondCardMark",
+            "-XX:MaxGCPauseMillis=10",
+            "-XX:G1HeapRegionSize=16M" if safe_max >= 4096 else "-XX:G1HeapRegionSize=8M",
             "-XX:G1NewSizePercent=35" if safe_max >= 4096 else "-XX:G1NewSizePercent=25",
             "-XX:G1MaxNewSizePercent=55" if safe_max >= 4096 else "-XX:G1MaxNewSizePercent=45",
             "-XX:G1ReservePercent=18",
@@ -263,13 +322,13 @@ def build_optimized_jvm_args(
             "-XX:G1RSetUpdatingPauseTimePercent=5",
             "-XX:MaxTenuringThreshold=1",
             "-XX:SurvivorRatio=32",
-            "-XX:SoftRefLRUPolicyMSPerMB=200",
+            "-XX:SoftRefLRUPolicyMSPerMB=150",
             *(["-XX:G1PeriodicGCInterval=0"] if java_major >= 17 else []),
             *(["-XX:+AlwaysPreTouch"] if safe_max >= 4096 else []),
             *_c2_turbo,
         ])
-    if p == "obsidian_lokey":
-        # Obsidian Lokey v2 (Adaptive Hybrid Engine):
+    if p == "astren_lokey":
+        # Astren Lokey (v1.0) (Adaptive Hybrid Engine):
         # - On Java 21+ with >=3GB heap: Hyper-Tuned Generational ZGC (-XX:-ZUncommit, SpikeTolerance=5,
         #   SoftMaxHeapSize=85%, lean ConcGCThreads) built to BEAT stock ZGC in both ops/s and max pause!
         # - On Java <=20 or <3GB low-RAM PCs: 6ms Micro-Sliced G1GC (12 mixed slices, zero AlwaysPreTouch/StringDedup tax).
@@ -280,14 +339,25 @@ def build_optimized_jvm_args(
             _pgc = max(2, min(6, _cores // 2))
             lokey_zgc = [
                 *base,
+                "-XX:+UnlockExperimentalVMOptions",
+                "-XX:+AlwaysActAsServerClassMachine",
+                "-XX:+PerfDisableSharedMem",
+                "-XX:+DisableExplicitGC",
+                "-XX:+UseFastUnorderedTimeStamps",
+                "-XX:+DoEscapeAnalysis",
+                "-XX:+EliminateAllocations",
+                "-XX:+UseSuperWord",
+                "-XX:+OptimizeStringConcat",
+                "-XX:+TieredCompilation",
                 "-XX:+UseZGC",
                 *(["-XX:+ZGenerational"] if java_major < 24 else []),
                 "-XX:-ZUncommit",
                 "-XX:ZAllocationSpikeTolerance=5",
+                "-XX:ZCollectionInterval=0",
                 f"-XX:SoftMaxHeapSize={_soft_mb}M",
                 f"-XX:ConcGCThreads={_cgc}",
                 f"-XX:ParallelGCThreads={_pgc}",
-                "-XX:SoftRefLRUPolicyMSPerMB=250",
+                "-XX:SoftRefLRUPolicyMSPerMB=200",
                 "-XX:+AlwaysPreTouch",
             ]
             return _dedupe_flags(lokey_zgc)
@@ -312,19 +382,24 @@ def build_optimized_jvm_args(
             "-XX:MaxTenuringThreshold=1",
             "-XX:SurvivorRatio=32",
             "-XX:SoftRefLRUPolicyMSPerMB=250",
+            "-XX:+PerfDisableSharedMem",
+            "-XX:+DisableExplicitGC",
+            "-XX:+DoEscapeAnalysis",
+            "-XX:+UseSuperWord",
+            "-XX:+OptimizeStringConcat",
             *(["-XX:G1PeriodicGCInterval=0"] if java_major >= 17 else []),
             *(["-XX:CICompilerCount=2"] if _cores <= 2 else []),
         ])
     if p in ("zgc", "zgc_smooth"):
         if java_major >= 24:
-            return _dedupe_flags([*base, "-XX:+UseZGC", "-XX:+ZUncommit", "-XX:ZUncommitDelay=300", "-XX:+AlwaysPreTouch"])
+            return _dedupe_flags([*base, "-XX:+UseZGC", "-XX:+ZUncommit", "-XX:ZUncommitDelay=300", "-XX:+AlwaysPreTouch", "-XX:+PerfDisableSharedMem", "-XX:+DisableExplicitGC", "-XX:+UseStringDeduplication"])
         if java_major >= 21:
-            return _dedupe_flags([*base, "-XX:+UseZGC", "-XX:+ZGenerational", "-XX:+ZUncommit", "-XX:ZUncommitDelay=300", "-XX:+AlwaysPreTouch"])
+            return _dedupe_flags([*base, "-XX:+UseZGC", "-XX:+ZGenerational", "-XX:+ZUncommit", "-XX:ZUncommitDelay=300", "-XX:+AlwaysPreTouch", "-XX:+PerfDisableSharedMem", "-XX:+DisableExplicitGC", "-XX:+UseStringDeduplication"])
         if java_major >= 17:
             return _dedupe_flags([*base, "-XX:+UseZGC", "-XX:+ZUncommit", "-XX:+AlwaysPreTouch"])
         return _dedupe_flags([*base, *FPS_FLAGS])
-    if p in ("obsidian_mini", "obsidian_lite", "extreme_fps", "low_ram", "low_end"):
-        # Obsidian Lite (upgraded extreme_fps): Ultra-lean low-RAM/low-CPU G1GC without AlwaysPreTouch or StringDedup CPU drag
+    if p in ("astren_mini", "astren_lite", "obsidian_mini", "obsidian_lite", "extreme_fps", "low_ram", "low_end"):
+        # Astren Lite (upgraded extreme_fps): Ultra-lean low-RAM/low-CPU G1GC without AlwaysPreTouch or StringDedup CPU drag
         _cores = os.cpu_count() or 4
         _pgc = max(1, min(3, _cores // 2))
         return _dedupe_flags([
@@ -333,7 +408,7 @@ def build_optimized_jvm_args(
             f"-XX:ParallelGCThreads={_pgc}",
             "-XX:ConcGCThreads=1",
             "-XX:+ParallelRefProcEnabled",
-            "-XX:MaxGCPauseMillis=8" if p in ("obsidian_mini", "obsidian_lite") else "-XX:MaxGCPauseMillis=12",
+            "-XX:MaxGCPauseMillis=8" if p in ("astren_mini", "astren_lite", "obsidian_mini", "obsidian_lite") else "-XX:MaxGCPauseMillis=12",
             "-XX:G1HeapRegionSize=4M",
             "-XX:G1NewSizePercent=20",
             "-XX:G1MaxNewSizePercent=35",
@@ -688,6 +763,8 @@ def ensure_high_fps_options(game_dir: Path, low_end: bool = False) -> bool:
             "distortionEffectScale": "0.0",
             "darknessEffectScale": "0.0",
             "screenEffectScale": "0.0",
+            "weatherRadius": "3" if is_low else "5",
+            "autosaveIndicator": "false",
         }
         if is_low:
             enforced["glintSpeed"] = "0.0"
@@ -734,6 +811,7 @@ def ensure_baseline_fps_options(game_dir: Path, disable_vsync: bool = True) -> d
         # Zero-visual-loss engine optimizations only: keeps player's graphics, lighting, sky, mipmaps & particles intact!
         enforced = {
             "prioritizeChunkUpdates": "0",
+            "chunkBuilderMode": "0",
             "syncChunkWrites": "false",
             "useNativeTransport": "true",
             "chunkSectionFadeInTime": "0.0",
@@ -741,6 +819,8 @@ def ensure_baseline_fps_options(game_dir: Path, disable_vsync: bool = True) -> d
             "menuBackgroundBlurriness": "0",
             "useVbo": "true",
             "telemetryOptInExtra": "false",
+            "inactivityFpsLimit": "minimized",
+            "pauseOnLostFocus": "false",
         }
         if disable_vsync:
             enforced["enableVsync"] = "false"
@@ -960,6 +1040,7 @@ def _detect_nvidia_driver_major() -> int | None:
                 text=True,
                 timeout=1.5,
                 stderr=subprocess.DEVNULL,
+                **_win_probe_subprocess_kwargs(),
             ).strip()
             m = re.match(r"(\d+)\.", out)
             if m:
@@ -993,6 +1074,9 @@ def build_linux_launch_env_and_cmd(
         env["vblank_mode"] = "0"
         env["__GL_SYNC_TO_VBLANK"] = "0"
         env["MESA_VK_WSI_PRESENT_MODE"] = "immediate"
+        env.setdefault("MESA_GLSL_CACHE_DISABLE", "0")
+        env.setdefault("MESA_SHADER_CACHE_MAX_SIZE", "2G")
+        env.setdefault("DXVK_STATE_CACHE", "1")
         env.setdefault("__GL_THREADED_OPTIMIZATIONS", "1")
         env.setdefault("__GL_SHADER_DISK_CACHE", "1")
         env.setdefault("__GL_SHADER_DISK_CACHE_SKIP_CLEANUP", "1")
@@ -1003,7 +1087,8 @@ def build_linux_launch_env_and_cmd(
         env["CLUTTER_VBLANK"] = "none"
         env["GL_SYNC_TO_VBLANK"] = "0"
         env["KWIN_DRM_ALLOW_TEARING"] = "1"
-        env["KWIN_DRM_NO_DIRECT_SCANOUT"] = "1"
+        env["SDL_VIDEO_WAYLAND_ALLOW_TEARING"] = "1"
+        env["MUTTER_DEBUG_DISABLE_TRIPLE_BUFFERING"] = "1"
         env["WLR_DRM_NO_ATOMIC"] = "1"
         env["DRI_NO_VSYNC"] = "1"
         env["MESA_GLX_SWAP_INTERVAL"] = "0"
@@ -1038,8 +1123,12 @@ def build_linux_launch_env_and_cmd(
 
     has_nvidia = Path("/proc/driver/nvidia").exists() or bool(shutil.which("nvidia-smi"))
     nv_major = _detect_nvidia_driver_major() if has_nvidia else None
-    env.setdefault("SDL_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR", "1")
-    env.setdefault("SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR", "1")
+    if disable_vsync:
+        env["SDL_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR"] = "1"
+        env["SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR"] = "1"
+    else:
+        env.setdefault("SDL_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR", "1")
+        env.setdefault("SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR", "1")
     env.setdefault("KWIN_USE_BUFFER_AGE", "0")
     env.setdefault("XMODIFIERS", "@im=none")
     env.setdefault("MESA_GLX_FORCE_ALPHA", "0")
@@ -1051,12 +1140,16 @@ def build_linux_launch_env_and_cmd(
             env.setdefault("__GL_MaxFramesAllowed", "2")
         env.setdefault("__GL_ExperimentalPerfStrategy", "1")
         env.setdefault("__GL_ALLOW_FXAA_USAGE", "0")
-        env.setdefault("__NV_DISABLE_EXPLICIT_SYNC", "0")
-        # Preserve G-Sync / VRR on VRR-capable displays (do not force-disable VRR)
-        env.setdefault("__GL_ALLOW_UNOFFICIAL_PROTOCOL", "1")
+        env.setdefault("__GL_ConformantBlitFramebufferScissor", "0")
         if nv_major is not None and nv_major <= 470:
+            # Legacy NVIDIA 470 lacks Wayland explicit sync; disabling prevents XWayland frame stalls
+            env["__NV_DISABLE_EXPLICIT_SYNC"] = "1"
             env.setdefault("VK_LOADER_LAYERS_DISABLE", "~implicit~")
             active_boosts.append("NVIDIA-Legacy-Tune")
+        else:
+            env.setdefault("__NV_DISABLE_EXPLICIT_SYNC", "0")
+        # Preserve G-Sync / VRR on VRR-capable displays (do not force-disable VRR)
+        env.setdefault("__GL_ALLOW_UNOFFICIAL_PROTOCOL", "1")
 
     if not has_nvidia:
         # Mesa (Intel / AMD) gets major FPS boost from mesa_glthread + RADV Vulkan ICD
@@ -1091,13 +1184,16 @@ def build_linux_launch_env_and_cmd(
     is_wayland = bool(env.get("WAYLAND_DISPLAY")) or env.get("XDG_SESSION_TYPE", "").lower() == "wayland"
     if backend == "x11":
         env["SDL_VIDEODRIVER"] = "x11"
+        env["SDL_VIDEO_DRIVER"] = "x11"
         env["GLFW_PLATFORM"] = "x11"
         active_boosts.append("X11-XWayland")
     elif backend == "wayland":
         env["SDL_VIDEODRIVER"] = "wayland"
+        env["SDL_VIDEO_DRIVER"] = "wayland"
         active_boosts.append("Wayland")
     elif is_wayland and nv_major is not None and nv_major <= 470:
         env["SDL_VIDEODRIVER"] = "x11"
+        env["SDL_VIDEO_DRIVER"] = "x11"
         env["GLFW_PLATFORM"] = "x11"
         active_boosts.append("XWayland-LegacyNVIDIA")
 
@@ -1125,9 +1221,9 @@ def compute_chunk_builder_threads(cores: int | None = None) -> int:
         return 2
     if c <= 8:
         return max(3, c // 2)
-    if c <= 16:
+    if c < 16:
         return min(8, c - 4)
-    return min(12, c // 2)
+    return min(12, max(8, c - 4))
 
 
 _DEFAULT_BADOPTIMIZATIONS_TXT = (
@@ -1155,6 +1251,7 @@ _DEFAULT_BADOPTIMIZATIONS_TXT = (
 _CONFIG_TO_MOD_KEYWORD = {
     "sodium-options.json": "sodium",
     "sodium-extra-options.json": "sodium-extra",
+    "particle_core_config.json": "particle",
     "immediatelyfast.json": "immediatelyfast",
     "entityculling.json": "entityculling",
     "moreculling.toml": "moreculling",
@@ -1273,6 +1370,7 @@ def tune_performance_mod_configs(
             "smoke": False,
             "portal": False,
             "drip": False,
+            "dripping_water_lava": False,
         },
         "detail_settings": {
             "sky": True,
@@ -1284,6 +1382,8 @@ def tune_performance_mod_configs(
         },
         "render_settings": {
             "global_fog": False,
+            "cloud_fog": False,
+            "fog_start": 100,
             "light_updates": True,
             "item_frame": True,
             "armor_stand": True,
@@ -1293,8 +1393,8 @@ def tune_performance_mod_configs(
             "limit_beacon_beam_height": True,
         },
         "extra_settings": {
-            "show_fps": True,
-            "show_fps_extended": True,
+            "show_fps": False,
+            "show_fps_extended": False,
             "reduce_resolution_on_mac": True,
             "use_adaptive_sync": False,
             "instant_sneak": False,
@@ -1312,9 +1412,9 @@ def tune_performance_mod_configs(
         "use_fast_buffer_upload": True,
         "skip_rgb_to_bgr_conversion": True,
         "avoid_redundant_framebuffer_switching": True,
-        "experimental_sign_text_buffering": False,
-        "experimental_screen_batching": False,
-        "experimental_disable_error_checking": False,
+        "experimental_sign_text_buffering": True,
+        "experimental_screen_batching": True,
+        "experimental_disable_error_checking": not is_macos(),
         "dont_add_info_into_debug_hud": True,
     }
     _write_if_needed("immediatelyfast.json", json.dumps(immfast_cfg, indent=2))
@@ -1322,13 +1422,14 @@ def tune_performance_mod_configs(
     # 4. EntityCulling
     entitycull_cfg = {
         "configVersion": 6,
-        "tracingDistance": 16 if extreme else (24 if is_low_hw else 32),
+        "tracingDistance": 16 if extreme else (24 if is_low_hw else (48 if gpu_class == "dedicated_high" else 32)),
         "debugMode": False,
         "sleepDelay": 1,
         "hitboxLimit": 16 if extreme else (24 if is_low_hw else 32),
         "skipBlockEntityCulling": False,
         "skipEntityCulling": False,
         "tickCulling": True,
+        "skipMarkerArmorStands": True,
     }
     _write_if_needed("entityculling.json", json.dumps(entitycull_cfg, indent=2))
 
@@ -1355,9 +1456,22 @@ def tune_performance_mod_configs(
     )
     _write_if_needed("moreculling.toml", moreculling_toml)
 
+    # 5b. Particle Core (cuts smoke/potion particle lag spikes)
+    particle_core_cfg = {
+        "turnOffPotionParticles": "SELF",
+        "reduceAllChance": 0.30 if extreme else 0.20,
+        "disableParticles": False,
+        "byTypeMax": {
+            "minecraft:smoke": 36,
+            "minecraft:campfire_cosy_smoke": 24,
+            "minecraft:campfire_signal_smoke": 24,
+        },
+    }
+    _write_if_needed("particle_core_config.json", json.dumps(particle_core_cfg, indent=2))
+
     # 6. ModernFix
     modernfix_props = (
-        "# Obsidian Client — High-FPS ModernFix Profile\n"
+        "# Astren Client — High-FPS ModernFix Profile\n"
         "mixin.perf.dynamic_resources=false\n"
         "mixin.perf.faster_item_rendering=true\n"
         "mixin.perf.blast_search_trees=true\n"
@@ -1382,14 +1496,14 @@ def tune_performance_mod_configs(
             "hovered": {"frame_rate_target": 60, "run_garbage_collector": False},
             "unfocused": {"frame_rate_target": 30, "run_garbage_collector": False},
             "abandoned": {"frame_rate_target": 10, "run_garbage_collector": False},
-            "hidden": {"frame_rate_target": 1, "run_garbage_collector": False},
+            "invisible": {"frame_rate_target": 1, "run_garbage_collector": False},
         },
     }
     _write_if_needed("dynamic_fps.json", json.dumps(dynamicfps_cfg, indent=2))
 
     # 8. FerriteCore
     ferrite_props = (
-        "# Obsidian Client — FerriteCore RAM Reduction\n"
+        "# Astren Client — FerriteCore RAM Reduction\n"
         "replaceNeighborLookup=true\n"
         "replacePropertyMap=true\n"
         "cacheMultipartPredicates=true\n"
@@ -1428,7 +1542,7 @@ def tune_performance_mod_configs(
 
     # 10. Lithium
     lithium_props = (
-        "# Obsidian Client — Lithium Tick & AI Engine\n"
+        "# Astren Client — Lithium Tick & AI Engine\n"
         "mixin.ai.poi=true\n"
         "mixin.alloc.chunk_random=true\n"
         "mixin.block.hopper=true\n"
@@ -1551,7 +1665,7 @@ def tune_performance_mod_configs(
     # 23. C2ME (Concurrent Chunk Management Engine — multi-core chunk gen & I/O)
     c2me_workers = max(2, min(8, cores // 2))
     c2me_toml = (
-        "# Obsidian Client — C2ME Multi-Core Chunk Engine\n"
+        "# Astren Client — C2ME Multi-Core Chunk Engine\n"
         "[ioSystem]\n"
         "async = true\n"
         "replaceImpl = true\n"
@@ -1567,9 +1681,78 @@ def tune_performance_mod_configs(
     return {"tuned_count": len(written), "files": written, "chunk_builder_threads": chunk_threads}
 
 
+# Dynamic FPS >= 3.11.11 renamed the enum constant PowerState.HIDDEN to
+# PowerState.INVISIBLE, so a config/dynamic_fps.json written by an older Obsidian
+# Client aborts Minecraft before any mod code runs with:
+#   No enum constant dynamic_fps.impl.PowerState.HIDDEN   (exit code 4294967295)
+DYNAMICFPS_LEGACY_STATE = "hidden"
+DYNAMICFPS_CURRENT_STATE = "invisible"
+DYNAMICFPS_RENAME_VERSION = (3, 11, 11)
+
+
+def _detect_dynamic_fps_version(config_dir: Path) -> tuple[int, ...] | None:
+    """Parse the installed Dynamic FPS version tuple from sibling mods/, if present."""
+    mods_dir = Path(config_dir).parent / "mods"
+    if not mods_dir.is_dir():
+        return None
+    for jar in sorted(mods_dir.iterdir()):
+        name = jar.name.lower()
+        if not name.endswith(".jar"):
+            continue
+        if not (name.startswith("dynamic-fps-") or name.startswith("dynamic_fps-")):
+            continue
+        m = re.search(r"dynamic[-_]fps[-_](\d+)\.(\d+)(?:\.(\d+))?", name)
+        if m:
+            parts = [int(m.group(1)), int(m.group(2))]
+            if m.group(3) is not None:
+                parts.append(int(m.group(3)))
+            return tuple(parts)
+    return None
+
+
+def migrate_dynamic_fps_power_states(config_dir: Path) -> bool:
+    """Align ``states.hidden`` / ``states.invisible`` in dynamic_fps.json with the installed mod.
+
+    Dynamic FPS >= 3.11.11 expects ``invisible``; older releases (< 3.11.11) expect
+    ``hidden``. When no Dynamic FPS jar is found in sibling ``mods/``, defaults to
+    ``invisible`` (current releases). Preserves the stored value verbatim and writes
+    atomically. Returns True when the file was rewritten, False otherwise.
+    """
+    path = Path(config_dir) / "dynamic_fps.json"
+    try:
+        if not path.is_file():
+            return False
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    states = data.get("states")
+    if not isinstance(states, dict):
+        return False
+    installed_ver = _detect_dynamic_fps_version(config_dir)
+    if installed_ver is not None and installed_ver < DYNAMICFPS_RENAME_VERSION:
+        src_key, dst_key = DYNAMICFPS_CURRENT_STATE, DYNAMICFPS_LEGACY_STATE
+    else:
+        src_key, dst_key = DYNAMICFPS_LEGACY_STATE, DYNAMICFPS_CURRENT_STATE
+    if src_key not in states:
+        return False
+    legacy_value = states.pop(src_key)
+    if dst_key not in states:
+        states[dst_key] = legacy_value
+    try:
+        _write_text_atomic(path, json.dumps(data, indent=2))
+    except OSError:
+        return False
+    return True
+
+
 def _heal_broken_mod_configs(config_dir: Path, gpu_class: str = "") -> list[str]:
     """Repair known crash-inducing or FPS-capping keys in existing v2.3 mod config files."""
     healed: list[str] = []
+    # 0. Migrate legacy Dynamic FPS state names (PowerState.HIDDEN -> INVISIBLE).
+    if migrate_dynamic_fps_power_states(config_dir):
+        healed.append("dynamic_fps.json")
     # 1. Heal Sodium (macOS/Intel crash flags + cpu_render_ahead_limit=0 stall)
     sod_path = config_dir / "sodium-options.json"
     if sod_path.is_file():
@@ -1632,10 +1815,20 @@ def _heal_broken_mod_configs(config_dir: Path, gpu_class: str = "") -> list[str]
         try:
             se_data = json.loads(se_path.read_text(encoding="utf-8"))
             extra = se_data.get("extra_settings")
-            if isinstance(extra, dict) and extra.get("use_adaptive_sync") is True:
-                extra["use_adaptive_sync"] = False
-                _write_text_atomic(se_path, json.dumps(se_data, indent=2))
-                healed.append("sodium-extra-options.json")
+            if isinstance(extra, dict):
+                se_changed = False
+                if extra.get("use_adaptive_sync") is True:
+                    extra["use_adaptive_sync"] = False
+                    se_changed = True
+                if extra.get("show_fps") is True:
+                    extra["show_fps"] = False
+                    se_changed = True
+                if extra.get("show_fps_extended") is True:
+                    extra["show_fps_extended"] = False
+                    se_changed = True
+                if se_changed:
+                    _write_text_atomic(se_path, json.dumps(se_data, indent=2))
+                    healed.append("sodium-extra-options.json")
         except (OSError, ValueError):
             pass
 
@@ -1687,18 +1880,32 @@ def _heal_broken_mod_configs(config_dir: Path, gpu_class: str = "") -> list[str]
         except (OSError, ValueError):
             pass
 
-    # 6. Heal Cubes Without Borders Windows 60Hz DWM lock (windows:windowed -> windows:borderless)
+    # 6. Heal Cubes Without Borders 60Hz compositor/DWM lock
     for cwb_name in ("cubes-without-borders.json", "cwb.json"):
         cwb_p = config_dir / cwb_name
         if cwb_p.is_file():
             try:
                 cwb_d = json.loads(cwb_p.read_text(encoding="utf-8"))
-                if isinstance(cwb_d, dict) and cwb_d.get("borderlessFullscreenType") in (None, "", "windows:windowed", *(() if not is_linux() else ("linux:borderless",))):
-                    target_mode = "windows:borderless" if is_windows() else ("macos:borderless" if is_macos() else "linux:windowed")
-                    cwb_d["borderlessFullscreenType"] = target_mode
-                    cwb_d["preferredFullscreenType"] = target_mode
-                    _write_text_atomic(cwb_p, json.dumps(cwb_d, indent=2))
-                    healed.append(cwb_name)
+                if isinstance(cwb_d, dict):
+                    if is_linux():
+                        needs_fix = (
+                            cwb_d.get("fullscreenType") != "FULLSCREEN"
+                            or cwb_d.get("borderlessFullscreen") is not False
+                            or cwb_d.get("borderlessFullscreenType") in (None, "", "windows:windowed", "linux:windowed", "linux:borderless")
+                        )
+                        if needs_fix:
+                            cwb_d["fullscreenType"] = "FULLSCREEN"
+                            cwb_d["borderlessFullscreen"] = False
+                            cwb_d["borderlessFullscreenType"] = "linux:fullscreen"
+                            cwb_d["preferredFullscreenType"] = "linux:fullscreen"
+                            _write_text_atomic(cwb_p, json.dumps(cwb_d, indent=2))
+                            healed.append(cwb_name)
+                    elif cwb_d.get("borderlessFullscreenType") in (None, "", "windows:windowed"):
+                        target_mode = "windows:borderless" if is_windows() else "macos:borderless"
+                        cwb_d["borderlessFullscreenType"] = target_mode
+                        cwb_d["preferredFullscreenType"] = target_mode
+                        _write_text_atomic(cwb_p, json.dumps(cwb_d, indent=2))
+                        healed.append(cwb_name)
             except (OSError, ValueError):
                 pass
 
@@ -1706,7 +1913,7 @@ def _heal_broken_mod_configs(config_dir: Path, gpu_class: str = "") -> list[str]
 
 
 def restore_options_backup(game_dir: Path) -> dict[str, Any]:
-    """Restore user's original pre-Obsidian options.txt and mod configs from .orig.bak backups."""
+    """Restore user's original pre-Astren options.txt and mod configs from .orig.bak backups."""
     restored: list[str] = []
     opts = Path(game_dir) / "options.txt"
     orig_opts = Path(game_dir) / "options.txt.orig.bak"
@@ -1726,7 +1933,7 @@ def restore_options_backup(game_dir: Path) -> dict[str, Any]:
 
 
 def get_fps_optimization_summary(
-    preset: str = "obsidian_ultra",
+    preset: str = "astren_ultra",
     java_major: int = 21,
     game_dir: Path | None = None,
 ) -> dict[str, Any]:
@@ -1936,11 +2143,44 @@ def ensure_borderless_fullscreen_config(game_dir: Path) -> bool:
     return wrote_any
 
 
+def ensure_exclusive_fullscreen_cwb_config(game_dir: Path) -> bool:
+    """Set Cubes Without Borders to true Exclusive Fullscreen on Linux so F11 bypasses 60Hz compositor VSync."""
+    cfg_dir = Path(game_dir) / "config"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    desired = {
+        "fullscreenType": "FULLSCREEN",
+        "borderlessFullscreen": False,
+        "autoSwitchOnFocusLoss": False,
+        "customFullscreenSize": False,
+    }
+    wrote_any = False
+    for fname in ("cubes-without-borders.json", "cwb.json"):
+        cwb_path = cfg_dir / fname
+        try:
+            current = json.loads(cwb_path.read_text(encoding="utf-8")) if cwb_path.is_file() else {}
+            if not isinstance(current, dict):
+                current = {}
+            changed = False
+            for k, v in desired.items():
+                if current.get(k) != v:
+                    current[k] = v
+                    changed = True
+            if changed or not cwb_path.is_file():
+                _write_text_atomic(cwb_path, json.dumps(current, indent=2))
+                wrote_any = True
+        except (OSError, ValueError):
+            pass
+    return wrote_any
+
+
 def configure_windows_gpu_and_fullscreen(java_exe: str, env: dict[str, str] | None = None) -> dict[str, Any]:
     """Force High-Performance discrete GPU and disable Windows Fullscreen Optimizations (60Hz DWM lock) for Java."""
     result: dict[str, Any] = {"applied": False, "targets": []}
     if env is not None:
         env["SHIM_MCCOMPAT"] = "0x800000001"
+        env["WGPU_POWER_PREF"] = "high"
+        env["WGPU_BACKEND"] = "vulkan,dx12"
+        env["DXGI_PRESENT_ALLOW_TEARING"] = "1"
         env["SDL_VIDEO_VSYNC"] = "0"
         env["__GL_SYNC_TO_VBLANK"] = "0"
         env["vblank_mode"] = "0"
@@ -1952,6 +2192,12 @@ def configure_windows_gpu_and_fullscreen(java_exe: str, env: dict[str, str] | No
         env["__GL_SHADER_DISK_CACHE"] = "1"
         env["__GL_SHADER_DISK_CACHE_SKIP_CLEANUP"] = "1"
         env["AMD_SHADER_DISK_CACHE_SIZE"] = "1073741824"
+        env["SDL_RENDER_VSYNC"] = "0"
+        env["SDL_HINT_RENDER_VSYNC"] = "0"
+        env.setdefault("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0")
+        env.setdefault("SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0")
+        env.setdefault("DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1", "1")
+        env.setdefault("VK_LOADER_DEBUG", "none")
     if not is_windows() or not java_exe:
         return result
     try:
@@ -1987,6 +2233,45 @@ def configure_windows_gpu_and_fullscreen(java_exe: str, env: dict[str, str] | No
             continue
     return result
 
+
+def set_windows_high_res_timer(enable: bool) -> bool:
+    """Request/release 1ms Windows multimedia timer resolution (cuts 15.6ms frame-pacing micro-stutter)."""
+    if not is_windows():
+        return False
+    try:
+        import ctypes
+        winmm = ctypes.windll.winmm
+        rc = winmm.timeBeginPeriod(1) if enable else winmm.timeEndPeriod(1)
+        return rc == 0
+    except Exception:
+        return False
+
+
+def set_windows_process_priority(pid: int, level: str = "above_normal") -> bool:
+    """Safely elevate Minecraft JVM priority on Windows via kernel32 SetPriorityClass."""
+    if not is_windows() or not pid or int(pid) <= 0:
+        return False
+    priority_map = {
+        "normal": 0x00000020,
+        "above_normal": 0x00008000,
+        "high": 0x00000080,
+    }
+    pclass = priority_map.get((level or "above_normal").strip().lower(), 0x00008000)
+    try:
+        import ctypes
+        PROCESS_SET_INFORMATION = 0x0200
+        k32 = ctypes.windll.kernel32
+        handle = k32.OpenProcess(PROCESS_SET_INFORMATION, False, int(pid))
+        if not handle:
+            return False
+        try:
+            return bool(k32.SetPriorityClass(handle, pclass))
+        finally:
+            k32.CloseHandle(handle)
+    except Exception:
+        return False
+
+
 def configure_macos_launch_env(env: dict[str, str]) -> dict[str, str]:
     """Apply safe macOS OpenGL/Metal/Retina runtime defaults for MacBook & iMac."""
     env.setdefault("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES")
@@ -2000,6 +2285,20 @@ def configure_macos_launch_env(env: dict[str, str]) -> dict[str, str]:
     env["MVK_CONFIG_PREFILL_METAL_COMMAND_BUFFERS"] = "0"
     env.setdefault("CA_ASSERT_MAIN_THREAD_TRANSACTIONS", "0")
     env.setdefault("MALLOC_NANO_ZONE", "0")
+    # Apple Silicon Metal / MoltenVK & SDL3 ProMotion 120Hz+ optimizations
+    env["MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS"] = "1"
+    env["MVK_CONFIG_FAST_MATH_ENABLED"] = "1"
+    env["MVK_CONFIG_RESUME_LOST_DEVICE"] = "1"
+    env["MVK_CONFIG_FULL_IMAGE_VIEW_SWIZZLE"] = "0"
+    env.setdefault("MTL_SHADER_VALIDATION", "0")
+    env.setdefault("MTL_DEBUG_LAYER", "0")
+    env.setdefault("MTL_CAPTURE_ENABLED", "0")
+    env.setdefault("VK_LOADER_DEBUG", "none")
+    env["SDL_VIDEO_VSYNC"] = "0"
+    env["SDL_RENDER_VSYNC"] = "0"
+    env["SDL_HINT_RENDER_VSYNC"] = "0"
+    env.setdefault("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0")
+    env.setdefault("SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0")
     return env
 
 
@@ -2016,7 +2315,7 @@ def build_macos_launch_env_and_cmd(
     if not force_macos and not is_macos():
         return wrapped, env, boosts
     configure_macos_launch_env(env)
-    boosts.extend(["NoAppNap", "MetalTune"])
+    boosts.extend(["NoAppNap", "MetalTune", "MoltenVK"])
     if prevent_sleep:
         caff = shutil.which("caffeinate") or ("/usr/bin/caffeinate" if Path("/usr/bin/caffeinate").is_file() else None)
         if caff:
@@ -2025,8 +2324,8 @@ def build_macos_launch_env_and_cmd(
     return wrapped, env, boosts
 
 
-OBSIDIAN_MUTE_MUSIC_PACK = "obsidian_mute_music.zip"
-OBSIDIAN_MUTE_MUSIC_MOD = "obsidianclient-music-mute.jar"
+ASTREN_MUTE_MUSIC_PACK = "obsidian_mute_music.zip"
+ASTREN_MUTE_MUSIC_MOD = "astrenclient-music-mute.jar"
 
 MINECRAFT_MUSIC_EVENTS: tuple[str, ...] = (
     "music.creative",
@@ -2064,7 +2363,7 @@ MINECRAFT_MUSIC_EVENTS: tuple[str, ...] = (
 
 
 def ensure_music_mute_mod(game_dir: Path, mc_version: str = "", loader: str = "fabric") -> dict[str, Any]:
-    """Install/enforce an un-disableable asset-only mod JAR (`mods/obsidianclient-music-mute.jar`).
+    """Install/enforce an un-disableable asset-only mod JAR (`mods/astrenclient-music-mute.jar`).
 
     Because Minecraft loads mod JAR `assets/minecraft/sounds.json` as a mandatory built-in mod resource
     on Fabric, Quilt, Forge, and NeoForge, the player cannot disable it in the Resource Packs menu.
@@ -2073,8 +2372,8 @@ def ensure_music_mute_mod(game_dir: Path, mc_version: str = "", loader: str = "f
     gdir = Path(game_dir)
     mods_dir = gdir / "mods"
     mods_dir.mkdir(parents=True, exist_ok=True)
-    mod_path = mods_dir / OBSIDIAN_MUTE_MUSIC_MOD
-    disabled_path = mods_dir / f"{OBSIDIAN_MUTE_MUSIC_MOD}.disabled"
+    mod_path = mods_dir / ASTREN_MUTE_MUSIC_MOD
+    disabled_path = mods_dir / f"{ASTREN_MUTE_MUSIC_MOD}.disabled"
     if disabled_path.exists():
         try:
             disabled_path.unlink(missing_ok=True)
@@ -2088,26 +2387,26 @@ def ensure_music_mute_mod(game_dir: Path, mc_version: str = "", loader: str = "f
             "supported_formats": {"min_inclusive": 1, "max_inclusive": 999},
             "min_format": 1,
             "max_format": 999,
-            "description": "Obsidian Client Built-In Music Mute Mod",
+            "description": "Astren Client Built-In Music Mute Mod",
         }
     }
     fabric_mod_json = json.dumps({
         "schemaVersion": 1,
-        "id": "obsidianclient_music_mute",
-        "version": "2.4.0",
-        "name": "ObsidianClient Music Mute",
-        "description": "Built-in un-disableable background music mute for Obsidian Client.",
-        "authors": ["ObsidianClient"],
+        "id": "astrenclient_music_mute",
+        "version": "1.0.0",
+        "name": "AstrenClient Music Mute",
+        "description": "Built-in un-disableable background music mute for Astren Client.",
+        "authors": ["AstrenClient"],
         "environment": "client",
         "custom": {"modmenu": {"badges": ["library"], "parent": "minecraft"}},
     }, indent=2) + "\n"
     quilt_mod_json = json.dumps({
         "schema_version": 1,
         "quilt_loader": {
-            "group": "com.obsidianclient",
-            "id": "obsidianclient_music_mute",
-            "version": "2.4.0",
-            "metadata": {"name": "ObsidianClient Music Mute"},
+            "group": "com.astrenclient",
+            "id": "astrenclient_music_mute",
+            "version": "1.0.0",
+            "metadata": {"name": "AstrenClient Music Mute"},
             "intermediate_mappings": "net.fabricmc:intermediary",
         },
     }, indent=2) + "\n"
@@ -2116,16 +2415,16 @@ def ensure_music_mute_mod(game_dir: Path, mc_version: str = "", loader: str = "f
         'loaderVersion="[1,)"\n'
         'license="MIT"\n\n'
         '[[mods]]\n'
-        'modId="obsidianclient_music_mute"\n'
-        'version="2.4.0"\n'
-        'displayName="ObsidianClient Music Mute"\n'
+        'modId="astrenclient_music_mute"\n'
+        'version="1.0.0"\n'
+        'displayName="AstrenClient Music Mute"\n'
         'displayTest="IGNORE_ALL_VERSION"\n'
-        'description="Built-in un-disableable background music mute for Obsidian Client."\n'
+        'description="Built-in un-disableable background music mute for Astren Client."\n'
     )
     manifest = (
         "Manifest-Version: 1.0\n"
-        "Implementation-Title: ObsidianClient Music Mute\n"
-        "Implementation-Version: 2.4.0\n"
+        "Implementation-Title: AstrenClient Music Mute\n"
+        "Implementation-Version: 1.0.0\n"
     )
 
     tmp_jar = None
@@ -2146,7 +2445,7 @@ def ensure_music_mute_mod(game_dir: Path, mc_version: str = "", loader: str = "f
             tmp_jar.unlink(missing_ok=True)
 
     # Remove legacy disableable resource pack zip so it does not appear in Resource Packs menu
-    legacy_rp = gdir / "resourcepacks" / OBSIDIAN_MUTE_MUSIC_PACK
+    legacy_rp = gdir / "resourcepacks" / ASTREN_MUTE_MUSIC_PACK
     if legacy_rp.exists():
         try:
             legacy_rp.unlink(missing_ok=True)
@@ -2158,7 +2457,7 @@ def ensure_music_mute_mod(game_dir: Path, mc_version: str = "", loader: str = "f
     lines = options_path.read_text(encoding="utf-8", errors="ignore").splitlines() if options_path.exists() else []
     found_music = False
     new_lines: list[str] = []
-    legacy_entries = {OBSIDIAN_MUTE_MUSIC_PACK, f"file/{OBSIDIAN_MUTE_MUSIC_PACK}"}
+    legacy_entries = {ASTREN_MUTE_MUSIC_PACK, f"file/{ASTREN_MUTE_MUSIC_PACK}"}
     for line in lines:
         if line.startswith("soundCategory_music:"):
             found_music = True
@@ -2206,7 +2505,7 @@ def ensure_music_muted_lock(game_dir: Path, mc_version: str = "", loader: str = 
     gdir = Path(game_dir)
     rp_dir = gdir / "resourcepacks"
     rp_dir.mkdir(parents=True, exist_ok=True)
-    pack_path = rp_dir / OBSIDIAN_MUTE_MUSIC_PACK
+    pack_path = rp_dir / ASTREN_MUTE_MUSIC_PACK
 
     classic = _is_classic_mc(mc_version)
     pack_meta = {
@@ -2215,7 +2514,7 @@ def ensure_music_muted_lock(game_dir: Path, mc_version: str = "", loader: str = 
             "supported_formats": {"min_inclusive": 1, "max_inclusive": 999},
             "min_format": 1,
             "max_format": 999,
-            "description": "Obsidian Client Built-In Music Mute",
+            "description": "Astren Client Built-In Music Mute",
         }
     }
     sounds_map = {event: {"replace": True, "sounds": []} for event in MINECRAFT_MUSIC_EVENTS}
@@ -2240,8 +2539,8 @@ def ensure_music_muted_lock(game_dir: Path, mc_version: str = "", loader: str = 
 
     # Enforce soundCategory_music:0.0 and highest-priority resourcePacks entry in options.txt
     options_path = gdir / "options.txt"
-    pack_entry = OBSIDIAN_MUTE_MUSIC_PACK if classic else f"file/{OBSIDIAN_MUTE_MUSIC_PACK}"
-    alt_entry = f"file/{OBSIDIAN_MUTE_MUSIC_PACK}" if classic else OBSIDIAN_MUTE_MUSIC_PACK
+    pack_entry = ASTREN_MUTE_MUSIC_PACK if classic else f"file/{ASTREN_MUTE_MUSIC_PACK}"
+    alt_entry = f"file/{ASTREN_MUTE_MUSIC_PACK}" if classic else ASTREN_MUTE_MUSIC_PACK
 
     lines = (
         options_path.read_text(encoding="utf-8", errors="ignore").splitlines()

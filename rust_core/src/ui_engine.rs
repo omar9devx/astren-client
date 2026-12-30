@@ -1,4 +1,4 @@
-//! Native Rust UI Compute Engine for Obsidian Client.
+//! Native Rust UI Compute Engine for Astren Client.
 //!
 //! Moves CPU-bound frontend data processing out of JavaScript (`ui/app.js`) into
 //! compiled Rust: fuzzy Command Palette ranking, 1000+ Minecraft version filtering
@@ -68,7 +68,7 @@ struct PaletteDef {
 }
 
 const PALETTE_CATALOG: &[PaletteDef] = &[
-    PaletteDef { id: "launch", label: "🚀 Launch Obsidian Client (Ctrl+Enter)", keywords: "play start run game launch" },
+    PaletteDef { id: "launch", label: "🚀 Launch Astren Client (Ctrl+Enter)", keywords: "play start run game launch" },
     PaletteDef { id: "mods", label: "🧩 Browse & Install Mods (Alt+2)", keywords: "mods modrinth curseforge jar sodium iris" },
     PaletteDef { id: "import_jar", label: "➕ Import Local Mod (.jar)", keywords: "import add local jar mod file" },
     PaletteDef { id: "open_mods", label: "📂 Open Active Mods Folder", keywords: "folder mods directory files" },

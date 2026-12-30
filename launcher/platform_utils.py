@@ -1,12 +1,13 @@
-"""Cross-platform OS, architecture, XDG directory, and Linux gaming tool detection for Obsidian Client."""
+"""Cross-platform OS, architecture, XDG directory, and Linux gaming tool detection for Astren Client."""
 
 from __future__ import annotations
 
 import functools
 import os
-import re
 import platform
+import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -100,9 +101,11 @@ def _detect_platform_info_cached() -> dict[str, Any]:
     if is_linux():
         label = f"{distro or 'Linux'} ({arch})"
     elif is_windows():
-        label = f"Windows ({arch})"
+        win_lbl = get_windows_version_label() or "Windows"
+        label = f"{win_lbl} ({arch})"
     else:
-        label = f"macOS ({arch})"
+        mac_lbl = get_macos_version_label() or "macOS"
+        label = f"{mac_lbl} ({arch})"
 
     return {
         "os": os_name,
@@ -112,7 +115,10 @@ def _detect_platform_info_cached() -> dict[str, Any]:
         "is_macos": is_macos(),
         "macos_device": detect_macos_device_family(),
         "macos_power": get_macos_power_info(),
+        "macos_low_power": get_macos_low_power_mode(),
         "macos_rosetta": is_macos_rosetta(),
+        "windows_power": get_windows_power_info(),
+        "windows_gaming": get_windows_gaming_features(),
         "distro": distro,
         "display_server": display,
         "label": label,
@@ -213,7 +219,7 @@ def send_macos_notification(title: str, message: str) -> bool:
     """Send a native macOS Notification Center alert via osascript (non-blocking)."""
     if not is_macos() or not shutil.which("osascript"):
         return False
-    safe_t = (title or "Obsidian Client").replace("\\", "\\\\").replace('"', '\\"')
+    safe_t = (title or "Astren Client").replace("\\", "\\\\").replace('"', '\\"')
     safe_m = (message or "").replace("\\", "\\\\").replace('"', '\\"')
     try:
         subprocess.Popen(
@@ -224,3 +230,119 @@ def send_macos_notification(title: str, message: str) -> bool:
         return True
     except Exception:
         return False
+
+
+def get_windows_version_label() -> str:
+    """Distinguish Windows 11 (build >= 22000) vs Windows 10 cleanly."""
+    if not is_windows():
+        return ""
+    try:
+        ver = sys.getwindowsversion()
+        build = int(getattr(ver, "build", 0))
+        if build >= 22000:
+            return f"Windows 11 (Build {build})"
+        if build > 0:
+            return f"Windows 10 (Build {build})"
+    except Exception:
+        pass
+    return "Windows"
+
+
+def get_windows_power_info() -> dict[str, Any]:
+    """Zero-subprocess Windows AC vs Battery & charge % detection via GetSystemPowerStatus."""
+    if not is_windows():
+        return {"supported": False, "on_ac": True, "percent": None}
+    try:
+        import ctypes
+
+        class _SYSTEM_POWER_STATUS(ctypes.Structure):
+            _fields_ = [
+                ("ACLineStatus", ctypes.c_byte),
+                ("BatteryFlag", ctypes.c_byte),
+                ("BatteryLifePercent", ctypes.c_byte),
+                ("SystemStatusFlag", ctypes.c_byte),
+                ("BatteryLifeTime", ctypes.c_ulong),
+                ("BatteryFullLifeTime", ctypes.c_ulong),
+            ]
+
+        status = _SYSTEM_POWER_STATUS()
+        if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):
+            ac = status.ACLineStatus
+            pct = int(status.BatteryLifePercent)
+            on_ac = (ac != 0)
+            return {
+                "supported": True,
+                "on_ac": on_ac,
+                "percent": pct if 0 <= pct <= 100 else None,
+            }
+    except Exception:
+        pass
+    return {"supported": True, "on_ac": True, "percent": None}
+
+
+def get_macos_version_label(release: str = "") -> str:
+    """Return friendly macOS version label (e.g., macOS 15 Sequoia, macOS 14 Sonoma)."""
+    ver = (release or "").strip()
+    if not ver:
+        if not is_macos():
+            return ""
+        try:
+            ver = (platform.mac_ver()[0] or "").strip()
+        except Exception:
+            ver = ""
+    if not ver:
+        return "macOS"
+    major_str = ver.split(".", 1)[0]
+    names = {
+        "26": "Tahoe",
+        "15": "Sequoia",
+        "14": "Sonoma",
+        "13": "Ventura",
+        "12": "Monterey",
+        "11": "Big Sur",
+    }
+    codename = names.get(major_str, "")
+    return f"macOS {ver} {codename}".strip() if codename else f"macOS {ver}"
+
+
+def get_macos_low_power_mode() -> bool:
+    """Detect if macOS Low Power Mode is currently enabled via pmset."""
+    if not is_macos():
+        return False
+    try:
+        out = subprocess.check_output(
+            ["pmset", "-g"],
+            text=True,
+            timeout=1.5,
+            stderr=subprocess.DEVNULL,
+        )
+        m = re.search(r"lowpowermode\s+(\d)", out, re.IGNORECASE)
+        return bool(m and m.group(1) == "1")
+    except Exception:
+        return False
+
+
+def get_windows_gaming_features() -> dict[str, Any]:
+    """Zero-subprocess Windows Game Mode and HAGS (Hardware-Accelerated GPU Scheduling) detection via winreg."""
+    if not is_windows():
+        return {"supported": False, "game_mode": None, "hags_enabled": None}
+    game_mode: bool | None = None
+    hags_enabled: bool | None = None
+    try:
+        import winreg  # type: ignore[import-not-found]
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\GameBar") as k:
+                val, _ = winreg.QueryValueEx(k, "AutoGameModeEnabled")
+                game_mode = bool(int(val) == 1)
+        except OSError:
+            game_mode = True  # Windows 10/11 defaults Game Mode ON when key absent
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers") as k:
+                val, _ = winreg.QueryValueEx(k, "HwSchMode")
+                hags_enabled = bool(int(val) == 2)
+        except OSError:
+            pass
+    except Exception:
+        pass
+    return {"supported": True, "game_mode": game_mode, "hags_enabled": hags_enabled}

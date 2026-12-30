@@ -1,7 +1,8 @@
-"""Account management for Obsidian Client: Official (Microsoft OAuth2 Live & Azure PKCE) and Cracked (Offline)."""
+"""Account management for Astren Client: Official (Microsoft OAuth2 Live & Azure PKCE) and Cracked (Offline)."""
 
 from __future__ import annotations
 
+import base64
 import html
 import hashlib
 import hmac
@@ -20,10 +21,26 @@ from .config import ConfigStore
 from .validators import validate_english_username
 
 
-def _mll():
-    import minecraft_launcher_lib as mll
+MS_AUTHORIZE_URL = "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize"
 
-    return mll
+
+def build_microsoft_pkce_login_data(client_id: str, redirect_uri: str) -> tuple[str, str, str]:
+    """Generate native RFC 7636 PKCE (S256) Microsoft OAuth2 authorize URL, state, and code_verifier."""
+    state = secrets.token_urlsafe(32)
+    code_verifier = secrets.token_urlsafe(64)
+    digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
+    code_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    params = {
+        "client_id": client_id,
+        "response_type": "code",
+        "redirect_uri": redirect_uri,
+        "scope": MS_SCOPE,
+        "state": state,
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
+        "prompt": "select_account",
+    }
+    return f"{MS_AUTHORIZE_URL}?{urllib.parse.urlencode(params)}", state, code_verifier
 
 
 DEFAULT_LIVE_CLIENT_ID = "00000000402b5328"
@@ -70,8 +87,8 @@ def _resolve_oauth_config(config: ConfigStore, override: str = "") -> tuple[str,
 
     saved = (
         config.get("api_keys.microsoft_client_id", "")
-        or os.environ.get("OBSIDIAN_CLIENT_MS_ID", "")
-        or os.environ.get("OBSIDIAN_MS_CLIENT_ID", "")
+        or os.environ.get("ASTREN_CLIENT_MS_ID", "")
+        or os.environ.get("ASTREN_MS_CLIENT_ID", "")
     ).strip()
     if saved and saved != DEFAULT_LIVE_CLIENT_ID:
         return "azure", saved
@@ -342,7 +359,13 @@ class AuthManager:
 
         data = resp.json()
         if not resp.ok or "device_code" not in data:
-            raise ValueError(_extract_error_text(data, "Failed to request Microsoft device code."))
+            raw_err = _extract_error_text(data, "Failed to request Microsoft device code.")
+            if auth_provider == "live":
+                raise ValueError(
+                    "Device code (microsoft.com/link) requires a custom Mojang-approved Microsoft Entra Client ID in Settings. "
+                    f"Use 'Sign in via Browser' instead. ({raw_err})"
+                )
+            raise ValueError(raw_err)
 
         device_code = data["device_code"]
         user_code = data["user_code"]
@@ -438,7 +461,7 @@ class AuthManager:
             return {"login_url": login_url, "redirect_uri": LIVE_REDIRECT_URI, "auth_provider": "live"}
 
         redirect_uri = self._config.get("api_keys.microsoft_redirect_uri", "http://127.0.0.1:28465/callback")
-        login_url, state, code_verifier = _mll().microsoft_account.get_secure_login_data(client_id, redirect_uri)
+        login_url, state, code_verifier = build_microsoft_pkce_login_data(client_id, redirect_uri)
 
         parsed = urllib.parse.urlparse(redirect_uri)
         host = parsed.hostname or "127.0.0.1"
@@ -472,7 +495,7 @@ class AuthManager:
                         "<html><body style='background:#050508;color:#f8fafc;font-family:sans-serif;"
                         "display:flex;align-items:center;justify-content:center;height:100vh'>"
                         "<div style='text-align:center'><h2>Login Successful</h2>"
-                        "<p>You can close this browser tab and return to Obsidian Client.</p></div>"
+                        "<p>You can close this browser tab and return to Astren Client.</p></div>"
                         "</body></html>"
                     )
                     self.send_response(200)
@@ -576,6 +599,7 @@ class AuthManager:
                     "code": code,
                     "grant_type": "authorization_code",
                     "redirect_uri": pending["redirect_uri"],
+                    "scope": LIVE_SCOPE,
                 },
                 timeout=15,
             )

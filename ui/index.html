@@ -3,93 +3,70 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Obsidian Client</title>
-  <link rel="icon" type="image/png" sizes="32x32" href="icons/obsidian-32.png" />
-  <link rel="icon" type="image/png" sizes="16x16" href="icons/obsidian-16.png" />
+  <title>Astren Client</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/astren-32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="icons/astren-16.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" /></noscript>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- Obsidian Client Startup Splash -->
+  <!-- Astren Client Startup Splash -->
   <div id="splash-screen" class="splash-screen" aria-hidden="true">
     <div class="splash-inner">
       <div class="splash-emblem">
-        <img src="icons/obsidian-logo.png" alt="Obsidian Client" />
+        <img src="icons/astren-logo.png" alt="Astren Client" />
       </div>
-      <div class="splash-title">OBSIDIAN CLIENT</div>
-      <div class="splash-sub">OBSIDIAN CLIENT • v2.4</div>
+      <div class="splash-title">ASTREN CLIENT</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
     </div>
   </div>
 
   <!-- Subtle Ambient Backdrop -->
-  <div class="obsidian-ambient" aria-hidden="true">
+  <div class="astren-ambient" aria-hidden="true">
     <div class="ambient-glow glow-primary"></div>
     <div class="ambient-glow glow-secondary"></div>
   </div>
 
-  <div id="app" class="obsidian-shell">
+  <div id="app" class="astren-shell">
     <!-- SLEEK FLOATING ICON-FIRST DOCK (Lunar / Silent Gaming Client Style) -->
-    <aside class="obsidian-rail collapsed" id="obsidian-rail">
+    <aside class="astren-rail" id="astren-rail">
       <div class="rail-header">
-        <button class="rail-brand" onclick="switchTab('play')" title="Obsidian Client v2.4">
+        <button class="rail-brand" onclick="switchTab('play')" title="Astren Client v1.0">
           <div class="brand-emblem">
-            <img src="icons/obsidian.svg" alt="Obsidian Client" />
+            <img src="icons/astren-logo.png" alt="Astren Client" />
           </div>
           <div class="brand-copy">
             <div class="brand-title-row">
-              <span class="brand-title" data-i18n="app_name">Obsidian Client</span>
-              <span class="version-chip">v2.4</span>
+              <span class="brand-title" data-i18n="app_name">Astren Client</span>
+              <span class="version-chip">v1.0</span>
             </div>
-            <div class="brand-sub">v2.4</div>
           </div>
         </button>
       </div>
 
       <nav class="rail-nav" id="nav-list">
-        <div class="rail-section-label">CLIENT</div>
         <button class="rail-btn active" data-tab="play" data-tooltip="Play" title="Play">
           <img src="icons/play.svg" alt="" />
           <span class="rail-label" data-i18n="nav_play">Play</span>
         </button>
-        <button class="rail-btn" data-tab="servers" data-tooltip="Servers" title="Servers">
-          <img src="icons/servers.svg" alt="" />
-          <span class="rail-label" data-i18n="nav_servers">Servers</span>
-        </button>
-        <button class="rail-btn" data-tab="boost" data-tooltip="Boost & Mods" title="Boost &amp; Mods">
-          <img src="icons/boost.svg" alt="" />
-          <span class="rail-label" data-i18n="nav_boost">Boost &amp; Mods</span>
+        <button class="rail-btn" data-tab="versions" data-tooltip="Profiles" title="Profiles">
+          <img src="icons/versions.svg" alt="" />
+          <span class="rail-label" data-i18n="nav_profiles">Profiles</span>
         </button>
         <button class="rail-btn" data-tab="mods" data-tooltip="Mods" title="Mods">
           <img src="icons/mods.svg" alt="" />
           <span class="rail-label" data-i18n="nav_mods">Mods</span>
         </button>
-        <button class="rail-btn" data-tab="modpacks" data-tooltip="Modpacks" title="Modpacks">
-          <img src="icons/modpacks.svg" alt="" />
-          <span class="rail-label" data-i18n="nav_modpacks">Modpacks</span>
-        </button>
-        <button class="rail-btn" data-tab="content" data-tooltip="Worlds & Packs" title="Worlds &amp; Packs">
+        <button class="rail-btn" data-tab="content" data-tooltip="Resource Packs" title="Resource Packs">
           <img src="icons/cube.svg" alt="" />
-          <span class="rail-label" data-i18n="nav_content">Worlds &amp; Packs</span>
+          <span class="rail-label" data-i18n="nav_packs">Packs</span>
         </button>
         <button class="rail-btn" data-tab="skins" data-tooltip="Skins" title="Skins">
           <img src="icons/skins.svg" alt="" />
           <span class="rail-label" data-i18n="nav_skins">Skins</span>
-        </button>
-        <button class="rail-btn" data-tab="versions" data-tooltip="Versions" title="Versions">
-          <img src="icons/versions.svg" alt="" />
-          <span class="rail-label" data-i18n="nav_versions">Versions</span>
-        </button>
-        <button class="rail-btn" data-tab="downloads" data-tooltip="Downloads" title="Downloads">
-          <img src="icons/downloads.svg" alt="" />
-          <span class="rail-label" data-i18n="nav_downloads">Downloads</span>
-          <span class="rail-badge hidden" id="nav-downloads-badge">0</span>
-        </button>
-
-        <div class="rail-divider"></div>
-        <div class="rail-section-label">SYSTEM</div>
-        <button class="rail-btn" data-tab="accounts" data-tooltip="Accounts" title="Accounts">
-          <img src="icons/accounts.svg" alt="" />
-          <span class="rail-label" data-i18n="nav_accounts">Accounts</span>
         </button>
         <button class="rail-btn" data-tab="java" data-tooltip="Java & RAM" title="Java">
           <img src="icons/java.svg" alt="" />
@@ -99,28 +76,22 @@
           <img src="icons/settings.svg" alt="" />
           <span class="rail-label" data-i18n="nav_settings">Settings</span>
         </button>
-        <button class="rail-btn" data-tab="update" data-tooltip="Update" title="Update">
-          <img src="icons/downloads.svg" alt="" />
-          <span class="rail-label" data-i18n="nav_update">Update</span>
-        </button>
-        <button class="rail-btn" data-tab="console" data-tooltip="Console" title="Console">
+        <button class="rail-btn rail-bottom-logs" data-tab="console" data-tooltip="Logs" title="Logs">
           <img src="icons/logs.svg" alt="" />
-          <span class="rail-label" data-i18n="nav_console">Console</span>
+          <span class="rail-label" data-i18n="nav_logs">Logs</span>
         </button>
+
+        <!-- Hidden legacy/secondary routes (Shifter is in-game Right Shift only!) -->
+        <button class="rail-btn hidden" data-tab="boost" aria-hidden="true"></button>
+        <button class="rail-btn hidden" data-tab="shifter" aria-hidden="true"></button>
+        <button class="rail-btn hidden" data-tab="modpacks" aria-hidden="true"></button>
+        <button class="rail-btn hidden" data-tab="downloads" aria-hidden="true"><span class="rail-badge hidden" id="nav-downloads-badge">0</span></button>
+        <button class="rail-btn hidden" data-tab="accounts" aria-hidden="true"></button>
+        <button class="rail-btn hidden" data-tab="update" aria-hidden="true"></button>
       </nav>
 
       <div class="rail-footer">
-        <div class="rail-social-row">
-          <button class="social-rail-btn discord-rail-btn" id="btn-discord-server" title="Discord — https://discord.gg/zFDwEK6vCb">
-            <img src="icons/discord.svg" alt="Discord" />
-            <span class="rail-label" data-i18n="discord_server">Discord</span>
-          </button>
-          <button class="social-rail-btn youtube-rail-btn" id="btn-youtube-channel" title="YouTube — https://www.youtube.com/channel/UCM0wzyjbR_Nl8CRGimtFFjQ">
-            <img src="icons/youtube.svg" alt="YouTube" />
-            <span class="rail-label" data-i18n="youtube_channel">YouTube</span>
-          </button>
-        </div>
-        <button class="rail-collapse-btn" id="btn-toggle-sidebar" title="Expand / Collapse Sidebar" aria-label="Toggle Sidebar">◧</button>
+        <button class="rail-collapse-btn" id="btn-toggle-sidebar" title="Expand / Collapse Sidebar" aria-label="Toggle Sidebar"><svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg></button>
         <div class="rail-save-strip">
           <span id="save-indicator" class="save-pill">✓ <span data-i18n="saved_badge">Auto-saved</span></span>
         </div>
@@ -128,24 +99,21 @@
     </aside>
 
     <!-- Main Viewport -->
-    <div class="obsidian-main">
+    <div class="astren-main">
       <!-- Minimal Floating Top Bar -->
-      <header class="obsidian-header">
+      <header class="astren-header">
         <div class="header-left">
-          <span class="brand-wordmark">OBSIDIAN</span>
-          <span class="header-sep">/</span>
           <h1 class="header-breadcrumb" id="header-page-title">Play</h1>
           <span class="status-pill ready" id="header-launcher-status"><span class="status-dot"></span><span>Ready</span></span>
         </div>
 
         <div class="header-controls">
-          <span class="pill-tag surface-pill" id="header-platform-pill">System</span>
-          <button class="header-icon-pill" id="btn-preflight-check" title="Run Pre-Flight System &amp; Vulkan Health Check">🩺</button>
-          <button class="cmd-trigger" id="btn-open-palette" title="Quick Actions (Ctrl+K)">
-            <span>⌘</span>
+          <button class="cmd-trigger" id="btn-open-palette" title="Quick Actions (Ctrl+K)" aria-label="Command Palette">
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
             <kbd>Ctrl+K</kbd>
           </button>
-          <button class="ultra-perf-topbar-btn" id="btn-ultra-perf" title="ULTRA-PERF Mode">⚡ <span data-i18n="ultra_perf_btn">ULTRA-PERF</span></button>
+          <button class="pill-tag" id="fps-perf-topbar-pill" title="FPS-PERF Automatic Startup Optimizer" style="cursor:pointer;border:1px solid rgba(16,185,129,0.4);background:rgba(16,185,129,0.12);color:#34d399;padding:4px 10px;border-radius:8px;font-size:11px;font-weight:700"><span data-i18n="fps_perf_pill">FPS-PERF • Auto</span></button>
+          <button class="ultra-perf-topbar-btn" id="btn-ultra-perf" style="display:none" title="ULTRA-PERF Mode"><svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span data-i18n="ultra_perf_btn">ULTRA-PERF</span></button>
           <button class="header-icon-pill" id="btn-quick-lang" title="Switch Language (EN / AR)">EN</button>
           <button class="header-icon-pill" id="btn-quick-theme" title="Toggle Dark / Light Theme">☀</button>
           <button class="player-badge" id="topbar-account-chip" onclick="switchTab('accounts')">
@@ -158,8 +126,28 @@
         </div>
       </header>
 
+      <!-- Multi-Onglet Workspace Tabs Bar -->
+      <div class="workspace-onglets-bar" id="workspace-onglets-bar" role="tablist" aria-label="Workspace Onglets">
+        <div class="onglets-list" id="onglets-list"></div>
+        <div class="onglets-actions">
+          <div class="onglet-add-wrap">
+            <button class="onglet-add-btn" id="btn-onglet-add" title="Open New Tab (Ctrl+T)" aria-label="New Tab">+ New Tab</button>
+            <div class="onglet-picker-menu hidden" id="onglet-picker-menu" role="menu">
+              <button type="button" class="onglet-pick-item" data-pick-tab="play" data-pick-sub=""><span class="onglet-dot dot-play"></span>Play / Launch</button>
+              <button type="button" class="onglet-pick-item" data-pick-tab="mods" data-pick-sub="mod"><span class="onglet-dot dot-mods"></span>Mods (.jar)</button>
+              <button type="button" class="onglet-pick-item" data-pick-tab="mods" data-pick-sub="resourcepack"><span class="onglet-dot dot-rp"></span>Resource Packs</button>
+              <button type="button" class="onglet-pick-item" data-pick-tab="mods" data-pick-sub="shader"><span class="onglet-dot dot-shader"></span>Shaders</button>
+              <button type="button" class="onglet-pick-item" data-pick-tab="modpacks" data-pick-sub="modpack"><span class="onglet-dot dot-pack"></span>Modpacks</button>
+              <button type="button" class="onglet-pick-item" data-pick-tab="shifter" data-pick-sub=""><span class="onglet-dot dot-shifter"></span>AstrenShifter</button>
+              <button type="button" class="onglet-pick-item" data-pick-tab="settings" data-pick-sub=""><span class="onglet-dot dot-cfg"></span>Settings</button>
+            </div>
+          </div>
+          <button class="onglet-kit-btn" id="btn-onglet-modpack-kit" title="Open 3-Tab Modpack Workspace: Mods + Resource Packs + Play">Kit (3)</button>
+        </div>
+      </div>
+
       <!-- Workspace -->
-      <main class="obsidian-workspace">
+      <main class="astren-workspace">
         <!-- Global Progress Bar -->
         <div class="progress-card hidden" id="progress-card">
           <div class="progress-head">
@@ -191,195 +179,110 @@
              ================================================================ -->
         <section class="tab-panel active" id="tab-play">
           <div class="panoramic-home">
-            <!-- FULL-WIDTH PANORAMIC OBSIDIAN CITADEL HERO + INTEGRATED 3D PLAYER WING -->
-            <div class="obsidian-hero panoramic-hero">
-              <img class="hero-artwork" src="icons/obsidian-hero-bg.jpg" alt="" aria-hidden="true" />
+            <!-- FULL-WIDTH PANORAMIC ASTREN CITADEL HERO + INTEGRATED 3D PLAYER WING -->
+            <div class="astren-hero panoramic-hero">
+              <img class="hero-artwork" src="icons/astren-hero-bg.jpg" alt="" aria-hidden="true" />
               <div class="hero-scrim" aria-hidden="true"></div>
               <div class="hero-sheen" aria-hidden="true"></div>
-              <div class="hero-embers" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
 
-              <div class="hero-content panoramic-hero-content">
-                <div class="panoramic-split">
-                  <!-- Left / Main Cinematic Stage -->
-                  <div class="panoramic-left">
-                    <div class="hero-top-row">
-                      <div class="hero-greeting">
-                        <div class="hero-badges">
-                          <span class="pill-tag accent-pill" id="hero-source-badge">FABRIC</span>
-                          <span class="pill-tag glow-pill" id="hero-opt-badge">OBSIDIAN BOOST</span>
-                        </div>
-                        <h2 class="hero-title" id="hero-title">Obsidian Default</h2>
-                        <p class="hero-sub" id="hero-subtitle">Ready to launch Obsidian Client</p>
+              <div class="hero-content proto-stage-content">
+                <!-- TOP FLOATING HUD ROW (EXACT PROTOTYPE LAYOUT) -->
+                <div class="proto-top-row">
+                  <!-- Top-Left: Account Card + Optional Quick-Join Server -->
+                  <div class="proto-col-stack">
+                    <button type="button" class="proto-hud-card proto-acc-card" onclick="switchTab('accounts')">
+                      <div class="proto-acc-avatar" id="proto-acc-initial">A</div>
+                      <div class="proto-acc-info">
+                        <strong id="stage-player-name">No account</strong>
+                        <span id="stat-mode">Offline Account • Switch ›</span>
                       </div>
-                    </div>
+                    </button>
 
-                    <!-- Quick Floating Action Pills -->
-                    <div class="hero-float-tools panoramic-tools">
-                      <button class="hero-tool-btn" id="btn-open-inst-folder" title="Open Instance Folder">
-                        <img src="icons/folder.svg" alt="" />
-                        <span data-i18n="open_folder">Folder</span>
-                      </button>
-                      <button class="hero-tool-btn" id="btn-backup-profile" title="Backup Active Profile">
-                        <img src="icons/copy.svg" alt="" />
-                        <span data-i18n="backup_profile">Backup</span>
-                      </button>
-                      <button class="hero-tool-btn hero-tool-hyperdrive" id="btn-hero-hyperdrive" title="1-Click FPS Boost (Memory + Settings + Cache)">
-                        <img src="icons/boost.svg" alt="" />
-                        <span>FPS Boost</span>
-                      </button>
-                      <button class="hero-tool-btn" id="btn-hero-mods" title="Browse &amp; Install Mods for Active Profile">
-                        <img src="icons/mods.svg" alt="" />
-                        <span data-i18n="nav_mods">Mods</span>
-                      </button>
-                      <button class="hero-tool-btn" id="btn-open-mods-folder" title="Open Active Profile Mods Folder">
-                        <img src="icons/folder.svg" alt="" />
-                        <span data-i18n="mods_folder_btn">Mods Folder</span>
-                      </button>
-                    </div>
-
-                    <!-- Signature Launch Dock + 3 Penguins + Inline Selector Pill -->
-                    <div class="launch-dock panoramic-launch-dock" id="launch-dock">
-                    <div class="penguin-launch-stage">
-                      <!-- Left Guardian Penguin (Obsidian Crown) -->
-                      <div class="penguin-actor penguin-left" aria-label="Obsidian Guardian Penguin" title="Obsidian Guardian">
-                        <svg viewBox="0 0 64 68" class="penguin-svg" xmlns="http://www.w3.org/2000/svg">
-                          <polygon points="21,12 25,4 32,9 39,4 43,12" fill="#C8F560" stroke="#ECFFC0" stroke-width="1.5" stroke-linejoin="round"/>
-                          <circle cx="32" cy="8" r="1.8" fill="#38BDF8"/>
-                          <ellipse cx="32" cy="64" rx="18" ry="3.5" fill="rgba(0,0,0,0.45)"/>
-                          <ellipse cx="23" cy="61" rx="6" ry="3" fill="#F59E0B"/>
-                          <ellipse cx="41" cy="61" rx="6" ry="3" fill="#F59E0B"/>
-                          <ellipse cx="32" cy="39" rx="19" ry="23" fill="#11141D" stroke="#363B52" stroke-width="1.5"/>
-                          <ellipse cx="32" cy="43" rx="12.5" ry="16" fill="#F5F3FA"/>
-                          <g class="penguin-flipper-l"><path d="M14,32 C7,36 6,46 13,50 C16,47 17,39 16,33 Z" fill="#1D2233"/></g>
-                          <g class="penguin-flipper-r"><path d="M50,32 C57,36 58,46 51,50 C48,47 47,39 48,33 Z" fill="#1D2233"/></g>
-                          <path d="M17,29 Q32,35 47,29 L46,34 Q32,39 18,34 Z" fill="#C8F560"/>
-                          <path d="M38,33 L42,43 L36,42 L34,34 Z" fill="#99C832"/>
-                          <g class="penguin-eyes">
-                            <circle cx="25" cy="22" r="3" fill="#FFFFFF"/>
-                            <circle cx="25.8" cy="22" r="1.6" fill="#08090D"/>
-                            <circle cx="26.4" cy="21.3" r="0.6" fill="#FFFFFF"/>
-                            <circle cx="39" cy="22" r="3" fill="#FFFFFF"/>
-                            <circle cx="38.2" cy="22" r="1.6" fill="#08090D"/>
-                            <circle cx="38.8" cy="21.3" r="0.6" fill="#FFFFFF"/>
-                          </g>
-                          <ellipse cx="20.5" cy="26" rx="2.4" ry="1.4" fill="#38BDF8" opacity="0.6"/>
-                          <ellipse cx="43.5" cy="26" rx="2.4" ry="1.4" fill="#38BDF8" opacity="0.6"/>
-                          <polygon points="28,25 36,25 32,30" fill="#FB923C"/>
-                        </svg>
+                    <div class="proto-hud-card proto-server-card">
+                      <div class="proto-card-eyebrow">
+                        <span>QUICK ACTIONS</span>
+                        <span class="proto-tag-muted" id="hero-title">Astren Default</span>
                       </div>
-
-                      <!-- Center Signature Launch CTA + Baby Peeking Penguin -->
-                      <div class="play-btn-wrap">
-                        <div class="penguin-actor penguin-peek" aria-label="Peeking Baby Penguin" title="Ready to Launch!">
-                          <svg viewBox="0 0 56 34" class="penguin-peek-svg" xmlns="http://www.w3.org/2000/svg">
-                            <path d="M10,34 C10,13 17,4 28,4 C39,4 46,13 46,34 Z" fill="#11141D" stroke="#3E445E" stroke-width="1.3"/>
-                            <path d="M17,34 C17,22 21,16 28,16 C35,16 39,22 39,34 Z" fill="#F5F3FA"/>
-                            <g class="penguin-eyes">
-                              <circle cx="22" cy="17" r="2.7" fill="#FFFFFF"/>
-                              <circle cx="22.5" cy="17.2" r="1.4" fill="#08090D"/>
-                              <circle cx="34" cy="17" r="2.7" fill="#FFFFFF"/>
-                              <circle cx="33.5" cy="17.2" r="1.4" fill="#08090D"/>
-                            </g>
-                            <polygon points="25,20 31,20 28,24.5" fill="#F59E0B"/>
-                            <ellipse cx="14" cy="31" rx="5.5" ry="3" fill="#1D2233"/>
-                            <ellipse cx="42" cy="31" rx="5.5" ry="3" fill="#1D2233"/>
-                          </svg>
-                        </div>
-
-                        <button class="btn-launch btn-launch-prominent" id="btn-play">
-                          <img src="icons/play.svg" alt="" />
-                          <span data-i18n="play_btn">LAUNCH OBSIDIAN</span>
-                        </button>
-                        <button class="btn-launch btn-launch-prominent btn-stop-prominent hidden" id="btn-kill" disabled>
-                          <img src="icons/stop.svg" alt="" />
-                          <span data-i18n="kill_btn">STOP GAME</span>
-                        </button>
-                      </div>
-
-                      <!-- Right Turbo Penguin -->
-                      <div class="penguin-actor penguin-right" aria-label="Turbo Boost Penguin" title="FPS Boost Penguin">
-                        <svg viewBox="0 0 64 68" class="penguin-svg" xmlns="http://www.w3.org/2000/svg">
-                          <ellipse cx="32" cy="64" rx="18" ry="3.5" fill="rgba(0,0,0,0.45)"/>
-                          <ellipse cx="23" cy="61" rx="6" ry="3" fill="#F59E0B"/>
-                          <ellipse cx="41" cy="61" rx="6" ry="3" fill="#F59E0B"/>
-                          <ellipse cx="32" cy="39" rx="19" ry="23" fill="#11141D" stroke="#363B52" stroke-width="1.5"/>
-                          <ellipse cx="32" cy="43" rx="12.5" ry="16" fill="#F5F3FA"/>
-                          <g class="penguin-flipper-l"><path d="M14,32 C7,35 6,45 13,49 C16,46 17,39 16,33 Z" fill="#1D2233"/></g>
-                          <g class="penguin-flipper-r"><path d="M50,32 C58,28 59,39 52,45 C49,43 47,38 48,33 Z" fill="#1D2233"/></g>
-                          <path d="M17,29 Q32,35 47,29 L46,34 Q32,39 18,34 Z" fill="#06B6D4"/>
-                          <polygon points="33,39 28,46 32,46 31,52 36,44 32,44" fill="#C8F560"/>
-                          <g class="penguin-eyes">
-                            <circle cx="25" cy="22" r="3" fill="#FFFFFF"/>
-                            <circle cx="25.6" cy="22" r="1.6" fill="#08090D"/>
-                            <circle cx="39" cy="22" r="3" fill="#FFFFFF"/>
-                            <circle cx="38.4" cy="22" r="1.6" fill="#08090D"/>
-                          </g>
-                          <ellipse cx="20.5" cy="26" rx="2.4" ry="1.4" fill="#38BDF8" opacity="0.6"/>
-                          <ellipse cx="43.5" cy="26" rx="2.4" ry="1.4" fill="#38BDF8" opacity="0.6"/>
-                          <polygon points="28,25 36,25 32,30" fill="#FB923C"/>
-                        </svg>
-                      </div>
-                    </div>
-
-                      <div class="hero-selector-row">
-                        <button class="launch-selector-pill" id="btn-toggle-launch-drawer" type="button">
-                          <img src="icons/obsidian.svg" alt="" />
-                          <span class="lsp-main" id="home-selected-version-pill">MC 1.21.4</span>
-                          <span class="lsp-sep">•</span>
-                          <span class="lsp-loader" id="lsp-loader-label">FABRIC</span>
-                          <span class="lsp-caret">▾</span>
-                        </button>
-
-
+                      <div class="proto-actions-grid">
+                        <button type="button" class="proto-mini-btn" id="btn-hero-mods" title="Mods">Mods</button>
+                        <button type="button" class="proto-mini-btn" id="btn-open-inst-folder" title="Instance Folder">Folder</button>
+                        <button type="button" class="proto-mini-btn" id="btn-backup-profile" title="Backup Profile">Backup</button>
+                        <button type="button" class="proto-mini-btn" id="btn-open-mods-folder" title="Mods Folder">mods/</button>
                       </div>
                     </div>
                   </div>
 
-                  <!-- Integrated Frosted-Glass 3D Character Wing -->
-                  <div class="hero-player-wing">
-                    <div class="hpw-top">
-                      <span class="cc-eyebrow">PLAYER</span>
-                      <span class="pill-tag" id="stat-mode">Offline</span>
-                    </div>
-                    <div class="stage-canvas-wrap hpw-stage">
-                      <div class="stage-pedestal-glow" aria-hidden="true"></div>
-                      <canvas id="home-skin-canvas" width="160" height="202"></canvas>
-                      <button class="stage-flip-btn" id="btn-home-flip-skin" title="Flip Front / Back">↻</button>
-                    </div>
-                    <div class="hpw-meta">
-                      <strong id="stage-player-name">No account</strong>
-                      <span class="stage-hint">Drag to rotate 3D</span>
-                    </div>
-                    <div class="stage-actions two-btn">
-                      <button class="btn-secondary btn-sm nowrap" onclick="switchTab('skins')" data-i18n="nav_skins">Skins</button>
-                      <button class="btn-secondary btn-sm nowrap" onclick="switchTab('accounts')" data-i18n="nav_accounts">Accounts</button>
+                  <!-- Top-Right: FPS-PERF Automatic Engine + Free LAN Hosting -->
+                  <div class="proto-col-stack">
+                    <button type="button" class="proto-hud-card proto-stat-card" onclick="switchTab('settings')">
+                      <div class="proto-card-eyebrow">
+                        <span>FPS-PERF ENGINE</span>
+                        <span class="proto-tag-emerald" id="hud-guard-val">AUTO</span>
+                      </div>
+                      <div class="proto-stat-main">
+                        <strong id="hud-engine-val">Auto: Optimal</strong>
+                        <span class="proto-tag-emerald" id="hud-ram-val">4.0 GB</span>
+                      </div>
+                      <div class="proto-card-hint" id="proto-mods-policy-hint">Mods folder: Protected (Read-Only)</div>
+                    </button>
+
+                    <div class="proto-hud-card proto-stat-card">
+                      <div class="proto-card-eyebrow">
+                        <span>PLAY WITH FRIENDS</span>
+                        <span class="proto-tag-emerald">READY</span>
+                      </div>
+                      <div class="proto-stat-sub">Free LAN World Hosting (No Server)</div>
+                      <div class="proto-card-hint"><span id="hud-mods-val">0 Mods</span> • <span id="hero-source-badge">FABRIC</span></div>
                     </div>
                   </div>
                 </div>
 
-                <!-- Full-Width Frosted-Glass Live Telemetry Ribbon -->
-                <div class="hero-hud-ribbon">
-                  <button class="hud-chip" type="button" onclick="switchTab('java')" title="Performance Preset">
-                    <span class="hud-dot violet"></span>
-                    <span class="hud-k">MODE</span>
-                    <strong id="hud-engine-val">TURBO</strong>
-                  </button>
-                  <button class="hud-chip" type="button" onclick="switchTab('java')" title="Allocated Memory">
-                    <span class="hud-dot cyan"></span>
-                    <span class="hud-k">RAM</span>
-                    <strong id="hud-ram-val">4.0 GB</strong>
-                  </button>
-                  <button class="hud-chip" type="button" onclick="switchTab('boost')" title="Active Profile Mods">
-                    <span class="hud-dot emerald"></span>
-                    <span class="hud-k">MODS</span>
-                    <strong id="hud-mods-val">0 Mods</strong>
-                  </button>
-                  <button class="hud-chip" type="button" onclick="openPreflightModal()" title="Pre-Flight System &amp; Vulkan Guard">
-                    <span class="hud-dot green"></span>
-                    <span class="hud-k">GUARD</span>
-                    <strong id="hud-guard-val">Ready</strong>
-                  </button>
+                <!-- CENTER 3D CHARACTER STANDING DIRECTLY IN THE WORLD (ZERO BOX WRAPPER) -->
+                <div class="proto-center-stage">
+                  <div class="proto-char-wrap">
+                    <canvas id="home-skin-canvas" width="340" height="430"></canvas>
+                    <div class="stage-pedestal-glow proto-ember-ring" aria-hidden="true"></div>
+                  </div>
+                  <div class="proto-pose-pills">
+                    <button type="button" class="proto-pill-btn" id="btn-home-flip-skin" title="Flip Front / Back">↻ Flip 360°</button>
+                    <button type="button" class="proto-pill-btn" onclick="switchTab('skins')">Customize Skin</button>
+                  </div>
                 </div>
+
+                <!-- BOTTOM FLOATING LAUNCH DOCK (PROFESSIONAL PROFILES + BIG EMBER PLAY) -->
+                <div class="proto-bottom-dock panoramic-launch-dock" id="launch-dock">
+                  <div class="proto-dock-card">
+                    <div class="proto-dock-profile">
+                      <div class="proto-ver-square" id="home-selected-version-pill">26.4</div>
+                      <div class="proto-prof-fields">
+                        <div class="proto-prof-head">
+                          <span class="proto-eyebrow-ember">ACTIVE PROFILE</span>
+                          <span class="proto-prof-meta"><span id="lsp-loader-label">FABRIC</span> • <span id="hero-opt-badge">FPS-PERF AUTO</span></span>
+                        </div>
+                        <div class="proto-prof-controls">
+                          <select id="dock-profile-select" class="dock-profile-select" aria-label="Active Profile"></select>
+                          <button class="btn-dock-new-profile" id="btn-dock-new-profile" type="button">+ New</button>
+                          <button class="launch-selector-pill proto-gear-btn" id="btn-toggle-launch-drawer" type="button" title="Profile Quick Settings">
+                            <span id="home-active-profile-name" class="hidden">Astren Default</span>⚙
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="proto-dock-cta">
+                      <button class="btn-launch proto-btn-play" id="btn-play">
+                        <img src="icons/play.svg" alt="" />
+                        <span data-i18n="play_btn">PLAY</span>
+                      </button>
+                      <button class="btn-launch proto-btn-play btn-stop-prominent hidden" id="btn-kill" disabled>
+                        <img src="icons/stop.svg" alt="" />
+                        <span data-i18n="kill_btn">STOP</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Hidden compatibility span for legacy subtitle updates -->
+                <span id="hero-subtitle" class="hidden"></span>
               </div>
             </div>
 
@@ -393,36 +296,29 @@
                   <div class="field" id="play-version-wrap">
                     <label data-i18n="select_version">Minecraft Version</label>
                     <select id="play-version-select">
+                      <option value="26.4">26.4 (Default)</option>
+                      <option value="26.1">26.1</option>
+                      <option value="1.21.5">1.21.5</option>
                       <option value="1.21.4">1.21.4</option>
                       <option value="1.21.1">1.21.1</option>
                       <option value="1.20.4">1.20.4</option>
-                      <option value="1.19.4">1.19.4</option>
-                      <option value="1.16.5">1.16.5</option>
-                      <option value="1.12.2">1.12.2</option>
-                      <option value="1.8.9">1.8.9</option>
+                      <option value="1.20.1">1.20.1</option>
+                      <option value="1.20">1.20</option>
                     </select>
                   </div>
                   <div class="field" id="play-loader-wrap">
                     <label data-i18n="select_loader">Mod Loader</label>
                     <select id="play-loader-select">
-                      <option value="vanilla">Vanilla</option>
                       <option value="fabric">Fabric</option>
                       <option value="forge">Forge</option>
                       <option value="neoforge">NeoForge</option>
                       <option value="quilt">Quilt</option>
                     </select>
                   </div>
-                  <div class="field">
-                    <label data-i18n="servers_title">Quick-Join Server</label>
-                    <select id="play-server-select">
-                      <option value="">Direct Main Menu</option>
-                    </select>
-                  </div>
                 </div>
 
                 <div class="loader-strip-row">
                   <div class="filter-pills" id="home-loader-pills">
-                    <button class="pill" data-loader-pill="vanilla">Vanilla</button>
                     <button class="pill active" data-loader-pill="fabric">Fabric</button>
                     <button class="pill" data-loader-pill="forge">Forge</button>
                     <button class="pill" data-loader-pill="neoforge">NeoForge</button>
@@ -449,14 +345,9 @@
                   <div class="field">
                     <label data-i18n="quick_preset_label">Performance Mode</label>
                     <select id="play-preset-select" class="select-sm">
-                      <option value="obsidian_cloor">Obsidian Cloor (Universal All-PC Powerhouse)</option>
-                    <option value="obsidian_ultra">Obsidian Ultra (Smooth FPS)</option>
-                    <option value="obsidian_lokey">Obsidian Lokey (Low-End ZGC Rival)</option>
-                      <option value="zgc">ZGC Zero-Stutter (Java 21+)</option>
-                      <option value="obsidian_mini">Obsidian Mini (Ultra-Lean Low-End PC)</option>
-                      <option value="hyperdrive">Hyperdrive (Max Throughput)</option>
-                      <option value="balanced">Balanced</option>
-                      <option value="low_ram">Low RAM (2-4 GB PC)</option>
+                      <option value="astren_ultra">Auto (Recommended)</option>
+                      <option value="balanced">Standard</option>
+                      <option value="low_ram">Low-RAM PC</option>
                     </select>
                   </div>
                   <div class="field drawer-toggle-field">
@@ -470,54 +361,42 @@
               </div>
 
 
-              <!-- HOME QUICK-PLAY SERVERS BAR (1-CLICK DIRECT JOIN) -->
-              <div class="card home-quickplay-strip" id="home-quickplay-strip">
-                <div class="hqp-left">
-                  <span class="pill-tag accent-pill" data-i18n="quickplay_label">Quick-Play Servers</span>
-                  <div class="hqp-chips" id="home-quickplay-chips"></div>
-                </div>
-                <div class="hqp-direct">
-                  <input type="text" id="home-quick-ip" class="input input-sm mono" data-i18n-placeholder="quickplay_ip_ph" placeholder="Enter any server IP (e.g. blocksmc.com)..." />
-                  <button class="btn-primary-sm nowrap" id="btn-home-quick-join" type="button">⚡ <span data-i18n="quickplay_join_btn">Join</span></button>
-                </div>
-              </div>
-
               <!-- 1-CLICK PRO PLAYSTYLE DECK (BEATS CLOSED CLIENTS WITH OPEN MODS) -->
               <div class="feature-deck" id="pro-playstyle-deck">
-                <button class="feature-tile tile-violet playstyle-card" type="button" data-playstyle-pack="pvp_pro">
+                <button class="feature-tile playstyle-card" type="button" data-playstyle-pack="pvp_pro">
                   <div class="ft-top">
-                    <div class="ft-head-left"><span class="ft-icon violet">⚔️</span><span class="ft-badge">1-CLICK PVP</span></div>
+                    <div class="ft-head-left"><span class="ft-badge">PVP</span></div>
                     <span class="ft-arrow">Install →</span>
                   </div>
                   <strong>PvP / BedWars Pro Pack</strong>
-                  <p>Sodium + Lithium + Zoom + Fullbright + Raw Mouse Input &amp; Zero-Stutter FPS.</p>
+                  <p>Sodium + Lithium + Zoom + Raw Input.</p>
                 </button>
 
-                <button class="feature-tile tile-cyan playstyle-card" type="button" data-playstyle-pack="smp_shaders">
+                <button class="feature-tile playstyle-card" type="button" data-playstyle-pack="smp_shaders">
                   <div class="ft-top">
-                    <div class="ft-head-left"><span class="ft-icon cyan">🌍</span><span class="ft-badge">1-CLICK SMP</span></div>
+                    <div class="ft-head-left"><span class="ft-badge">SMP</span></div>
                     <span class="ft-arrow">Install →</span>
                   </div>
                   <strong>SMP + Shaders Pro Pack</strong>
-                  <p>Sodium + Iris Shaders + Dynamic Lights + Reese's Options for silky survival.</p>
+                  <p>Sodium + Iris Shaders + Dynamic Lights.</p>
                 </button>
 
-                <button class="feature-tile tile-emerald playstyle-card" type="button" data-playstyle-pack="potato_ultra">
+                <button class="feature-tile playstyle-card" type="button" data-playstyle-pack="potato_ultra">
                   <div class="ft-top">
-                    <div class="ft-head-left"><span class="ft-icon emerald">🥔</span><span class="ft-badge">WEAK PC</span></div>
+                    <div class="ft-head-left"><span class="ft-badge">LITE</span></div>
                     <span class="ft-arrow">Install →</span>
                   </div>
                   <strong>Potato PC Ultra-Light</strong>
-                  <p>Minimalist FPS stack + Low-RAM GC + MemoryLeakFix + Lite UI for older laptops &amp; iGPUs.</p>
+                  <p>Low-RAM FPS stack + Lite UI.</p>
                 </button>
 
-                <button class="feature-tile tile-violet playstyle-card" type="button" data-playstyle-pack="vulkan_ultra">
+                <button class="feature-tile playstyle-card" type="button" data-playstyle-pack="vulkan_ultra">
                   <div class="ft-top">
-                    <div class="ft-head-left"><span class="ft-icon violet">🔥</span><span class="ft-badge">VULKAN FPS</span></div>
+                    <div class="ft-head-left"><span class="ft-badge">VULKAN</span></div>
                     <span class="ft-arrow">Install →</span>
                   </div>
                   <strong>Vulkan Hyper-FPS Pack</strong>
-                  <p>VulkanMod Renderer + Lithium + ZGC Zero-Stutter + ScalableLux for maximum raw FPS.</p>
+                  <p>VulkanMod + Lithium + ScalableLux.</p>
                 </button>
               </div>
 
@@ -529,12 +408,11 @@
                 <div class="section-bar">
                   <div class="section-bar-left">
                     <h3 data-i18n="select_instance">Profiles &amp; Modpacks</h3>
-                    <span class="muted">Switch isolated installations instantly</span>
                   </div>
                   <div class="inline-create">
                     <input type="text" id="new-profile-name" class="input input-sm" data-i18n-placeholder="new_instance_placeholder" placeholder="Quick profile name..." />
                     <button class="btn-secondary btn-sm nowrap" id="btn-create-profile" data-i18n="new_instance">New Profile</button>
-                    <button class="btn-secondary btn-sm nowrap" id="btn-import-profile" title="Import .obsprofile.zip">📦 Import</button>
+                    <button class="btn-secondary btn-sm nowrap" id="btn-import-profile" title="Import .obsprofile.zip">Import</button>
                     <button class="btn-primary-sm nowrap" id="btn-open-profile-wizard">+ 6-Step Wizard</button>
                   </div>
                 </div>
@@ -549,7 +427,7 @@
                   <span class="cc-badge" id="cc-proc-status">Idle</span>
                 </div>
                 <div class="cc-kv-grid">
-                  <div class="cc-kv"><span>Profile</span><strong id="cc-profile">Obsidian Default</strong></div>
+                  <div class="cc-kv"><span>Profile</span><strong id="cc-profile">Astren Default</strong></div>
                   <div class="cc-kv"><span>Version</span><strong class="mono" id="cc-version">1.21.4</strong></div>
                   <div class="cc-kv"><span>Loader</span><strong id="cc-loader">VANILLA</strong></div>
                   <div class="cc-kv"><span>Mods</span><strong id="cc-mods">0 Installed</strong></div>
@@ -579,6 +457,117 @@
              ================================================================ -->
 
 
+        <section class="tab-panel" id="tab-shifter">
+          <div class="shifter-studio">
+            <div class="shifter-header-card">
+              <div class="shifter-header-copy">
+                <div class="shifter-title-row">
+                  <h2 data-i18n="shifter_title">AstrenShifter</h2>
+                  <span class="shifter-status-pill" id="shifter-compat-pill">Checking...</span>
+                </div>
+                <p class="muted" data-i18n="shifter_sub">In-game Right-Shift menu &amp; HUD editor</p>
+              </div>
+              <div class="shifter-header-actions">
+                <span class="shifter-active-counter" id="shifter-active-counter">0 / 20</span>
+                <label class="shifter-master-toggle">
+                  <span data-i18n="shifter_enable">Enable AstrenShifter</span>
+                  <input type="checkbox" id="shifter-enabled-toggle" checked />
+                </label>
+              </div>
+            </div>
+
+            <div class="shifter-toolbar">
+              <div class="shifter-presets-group">
+                <span class="shifter-label" data-i18n="shifter_presets">Quick Presets</span>
+                <button class="btn-secondary btn-sm shifter-preset-btn" data-preset="pvp" type="button">PvP</button>
+                <button class="btn-secondary btn-sm shifter-preset-btn" data-preset="esports" type="button">Esports</button>
+                <button class="btn-secondary btn-sm shifter-preset-btn" data-preset="bedwars" type="button">BedWars</button>
+                <button class="btn-secondary btn-sm shifter-preset-btn" data-preset="crystal" type="button">Crystal</button>
+                <button class="btn-secondary btn-sm shifter-preset-btn" data-preset="fps" type="button">FPS</button>
+                <button class="btn-secondary btn-sm shifter-preset-btn" data-preset="survival" type="button">Survival</button>
+                <button class="btn-secondary btn-sm shifter-preset-btn" data-preset="minimal" type="button">Minimal</button>
+              </div>
+              <div class="shifter-controls-group">
+                <label class="shifter-inline-opt"><input type="checkbox" id="shifter-snap-toggle" checked /> <span data-i18n="shifter_snap_grid">Snap Grid</span></label>
+                <label class="shifter-inline-opt"><input type="checkbox" id="shifter-f3-toggle" checked /> <span data-i18n="shifter_hide_f3">Hide in F3</span></label>
+                <label class="shifter-inline-opt"><input type="checkbox" id="shifter-border-toggle" checked /> <span data-i18n="shifter_show_border">HUD Border</span></label>
+                <label class="shifter-opacity-wrap">
+                  <span data-i18n="shifter_bg_opacity">HUD Opacity</span>
+                  <input type="range" id="shifter-opacity-slider" min="0.15" max="1.0" step="0.05" value="0.86" />
+                  <span id="shifter-opacity-val">86%</span>
+                </label>
+                <button class="btn-secondary btn-sm" id="btn-shifter-export" type="button" data-i18n="shifter_export">Export JSON</button>
+                <button class="btn-secondary btn-sm" id="btn-shifter-import" type="button" data-i18n="shifter_import">Import JSON</button>
+                <button class="btn-secondary btn-sm" id="btn-shifter-reset-layout" type="button" data-i18n="shifter_reset_layout">Reset Layout</button>
+              </div>
+            </div>
+
+            <div class="shifter-preview-card">
+              <div class="shifter-preview-head">
+                <div>
+                  <h3 data-i18n="shifter_preview_title">Live HUD Layout Preview</h3>
+                  <span class="muted" data-i18n="shifter_preview_hint">Drag widgets here to sync directly with in-game Right-Shift HUD</span>
+                </div>
+                <div class="shifter-meta-pills">
+                  <button type="button" class="shifter-key-pill" id="btn-shifter-bind-menu" title="Click to rebind menu key">
+                    <span data-i18n="shifter_menu_key">Menu Key</span>: <strong id="shifter-menu-key-label">RSHIFT</strong>
+                  </button>
+                  <div class="shifter-swatches" id="shifter-accent-swatches"></div>
+                </div>
+              </div>
+              <div class="shifter-hud-stage" id="shifter-hud-stage">
+                <div class="shifter-guide-x hidden" id="shifter-guide-x"></div>
+                <div class="shifter-guide-y hidden" id="shifter-guide-y"></div>
+                <div class="shifter-hud-layer" id="shifter-hud-layer"></div>
+              </div>
+            </div>
+
+            <div class="shifter-inspector hidden" id="shifter-inspector">
+              <div class="shifter-inspector-head">
+                <div>
+                  <h3 id="shifter-inspector-name" data-i18n="shifter_inspector_title">Module Settings</h3>
+                  <p class="muted" id="shifter-inspector-desc"></p>
+                </div>
+                <div class="shifter-mod-actions">
+                  <button type="button" class="btn-secondary btn-sm" id="btn-shifter-inspector-reset" data-i18n="shifter_reset_module">Reset Module</button>
+                  <button type="button" class="btn-secondary btn-sm" id="btn-shifter-inspector-close">✕</button>
+                </div>
+              </div>
+              <div class="shifter-inspector-body" id="shifter-inspector-body"></div>
+            </div>
+
+            <div class="shifter-json-modal hidden" id="shifter-json-modal" role="dialog" aria-modal="true">
+              <div class="shifter-json-card">
+                <div class="shifter-inspector-head">
+                  <div>
+                    <h3 id="shifter-json-modal-title" data-i18n="shifter_json_modal_export">AstrenShifter Profile JSON</h3>
+                    <p class="muted" id="shifter-json-modal-hint"></p>
+                  </div>
+                  <button type="button" class="btn-secondary btn-sm" id="btn-shifter-json-close">✕</button>
+                </div>
+                <textarea id="shifter-json-textarea" class="shifter-json-textarea" spellcheck="false" rows="10"></textarea>
+                <div class="shifter-json-actions">
+                  <button type="button" class="btn-secondary btn-sm" id="btn-shifter-json-copy" data-i18n="shifter_json_copy">Copy JSON</button>
+                  <button type="button" class="btn-primary btn-sm hidden" id="btn-shifter-json-apply" data-i18n="shifter_json_apply">Apply Import</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="shifter-filter-bar">
+              <div class="shifter-cat-pills" id="shifter-cat-pills">
+                <button class="shifter-cat-btn active" data-cat="all" type="button" data-i18n="shifter_cat_all">All</button>
+                <button class="shifter-cat-btn" data-cat="hud" type="button" data-i18n="shifter_cat_hud">HUD</button>
+                <button class="shifter-cat-btn" data-cat="pvp" type="button" data-i18n="shifter_cat_pvp">PvP</button>
+                <button class="shifter-cat-btn" data-cat="render" type="button" data-i18n="shifter_cat_render">Render</button>
+                <button class="shifter-cat-btn" data-cat="utility" type="button" data-i18n="shifter_cat_utility">Utility</button>
+              </div>
+              <input type="search" id="shifter-search-input" class="shifter-search" data-i18n-placeholder="shifter_search_ph" placeholder="Search modules (FPS, CPS, Zoom, Keystrokes)..." />
+            </div>
+
+            <div class="shifter-module-grid" id="shifter-module-grid"></div>
+          </div>
+        </section>
+
         <section class="tab-panel" id="tab-boost">
           <div class="panel-header">
             <div>
@@ -586,17 +575,69 @@
               <p class="muted" data-i18n="boost_sub">1-Click FPS Mod Suite, Per-Instance Mod Toggles, JVM Turbo Tuning &amp; Safe Game Optimizer</p>
             </div>
             <div class="card-actions" style="margin-top:0">
-              <button class="btn-primary" id="btn-install-fps-suite">⚡ <span data-i18n="boost_install_suite">Install 1-Click FPS Suite</span></button>
-              <button class="btn-secondary" id="btn-boost-auto-ram">🧠 <span data-i18n="auto_ram_btn">Auto-Tune Optimal RAM</span></button>
-              <button class="btn-secondary" id="btn-boost-clean-cache">🧹 <span data-i18n="boost_clean_cache">Turbo Clean Cache &amp; RAM</span></button>
+              <button class="btn-primary" id="btn-install-fps-suite"><span data-i18n="boost_install_suite">Install 1-Click FPS Suite</span></button>
+              <button class="btn-secondary" id="btn-boost-auto-ram"><span data-i18n="auto_ram_btn">Auto-Tune Optimal RAM</span></button>
+              <button class="btn-secondary" id="btn-boost-clean-cache"><span data-i18n="boost_clean_cache">Turbo Clean Cache &amp; RAM</span></button>
             </div>
           </div>
 
           <div class="boost-section-tabs" id="boost-cat-tabs">
-            <button class="seg-btn active" data-boost-sec="all">All Command Modules</button>
+            <button class="seg-btn active" data-boost-sec="all">All</button>
             <button class="seg-btn" data-boost-sec="performance">Performance</button>
             <button class="seg-btn" data-boost-sec="mods">Mod Management</button>
-            <button class="seg-btn" data-boost-sec="advanced">Advanced &amp; Servers</button>
+            <button class="seg-btn" data-boost-sec="advanced">Advanced</button>
+          </div>
+
+          <div class="boost-group" data-boost-group="performance">
+            <div class="boost-group-label">00 • ASTRENMIZE IN-GAME ENGINE</div>
+            <div class="card boost-card" id="mize-card" style="margin-bottom:14px;border-color:rgba(249,115,22,0.42)">
+              <div class="panel-header compact">
+                <div>
+                  <h3 data-i18n="mize_title">AstrenMize — Optimizer &amp; Ember Title Screen</h3>
+                  <p class="muted" data-i18n="mize_sub">Dedicated in-game FPS optimizer, custom Ember Slate Title Screen, Free Local Capes &amp; e4mc World Hosting (Zero Server • Zero Paywall)</p>
+                </div>
+                <span class="badge accent" id="mize-status-badge">22/22 ON</span>
+              </div>
+              <div class="two-col compact-top" style="gap:10px">
+                <label class="field-label">
+                  <span data-i18n="mize_preset_lbl">Optimization Preset</span>
+                  <select id="mize-preset" class="select-input" title="Auto-managed by FPS-PERF">
+                    <option value="balanced">Balanced Ember</option>
+                    <option value="competitive">Competitive Max FPS</option>
+                    <option value="ultra_low_end">Ultra Low-End</option>
+                    <option value="visual_quality">Visual Quality</option>
+                  </select>
+                </label>
+                <label class="field-label">
+                  <span data-i18n="mize_theme_lbl">In-Game Title Theme</span>
+                  <select id="mize-theme" class="select-input">
+                    <option value="ember_night">Ember Night</option>
+                    <option value="arctic_frost">Arctic Frost</option>
+                    <option value="carbon_stealth">Carbon Stealth</option>
+                    <option value="vanilla_clean">Vanilla Clean</option>
+                  </select>
+                </label>
+                <label class="field-label">
+                  <span data-i18n="mize_cape_lbl">Free Local Cape (Zero Paywall)</span>
+                  <select id="mize-cape" class="select-input">
+                    <option value="ember_core">Ember Core</option>
+                    <option value="carbon_gold">Carbon Gold</option>
+                    <option value="arctic_frost">Arctic Frost</option>
+                    <option value="crimson_forge">Crimson Forge</option>
+                    <option value="emerald_pulse">Emerald Pulse</option>
+                    <option value="none">No Cape</option>
+                  </select>
+                </label>
+                <div class="field-label" style="display:flex;flex-direction:column;gap:6px;justify-content:center">
+                  <label class="check-row"><input type="checkbox" id="mize-enabled" checked /> <span data-i18n="mize_enable_lbl">Enable AstrenMize Mod</span></label>
+                  <label class="check-row"><input type="checkbox" id="mize-custom-title" checked /> <span data-i18n="mize_custom_title_lbl">Custom Ember Title Screen &amp; Branding</span></label>
+                  <label class="check-row"><input type="checkbox" id="mize-host-e4mc" checked /> <span data-i18n="mize_e4mc_lbl">Host World (Free LAN / e4mc)</span></label>
+                </div>
+              </div>
+              <div class="card-actions compact-top">
+                <button class="btn-primary-sm" id="btn-mize-save" data-i18n="mize_save_btn">Save AstrenMize</button>
+              </div>
+            </div>
           </div>
 
           <div class="boost-group" data-boost-group="performance">
@@ -610,11 +651,11 @@
                   </div>
                 </div>
                 <div class="filter-pills" id="hardware-summary-badges"></div>
-                <div class="tier-grid compact-top">
-                  <button class="btn-primary-sm" id="btn-tier-auto">⚡ Auto-Detect Best</button>
-                  <button class="btn-secondary btn-sm" id="btn-tier-low">🧊 Old / Low-End PC</button>
-                  <button class="btn-secondary btn-sm" id="btn-tier-medium">⚙️ Mid-Range PC</button>
-                  <button class="btn-secondary btn-sm" id="btn-tier-high">🔥 High-End Gaming PC</button>
+                <div class="tier-grid compact-top" style="display:none" aria-hidden="true">
+                  <button class="btn-primary-sm" id="btn-tier-auto">Auto-Detect Best</button>
+                  <button class="btn-secondary btn-sm" id="btn-tier-low">Old / Low-End PC</button>
+                  <button class="btn-secondary btn-sm" id="btn-tier-medium">Mid-Range PC</button>
+                  <button class="btn-secondary btn-sm" id="btn-tier-high">High-End Gaming PC</button>
                 </div>
                 <div class="card-actions compact-top">
                   <button class="btn-secondary btn-sm" id="btn-apply-pro-options" data-i18n="boost_apply_options">Apply Pro FPS Options</button>
@@ -625,7 +666,7 @@
               <div class="card boost-card">
                 <div class="panel-header compact">
                   <div>
-                    <h3>⚡ 1-Click Pro FPS Mod Suite</h3>
+                    <h3>1-Click Pro FPS Mod Suite</h3>
                     <p class="muted">Auto-resolves compatible performance mods for your version &amp; loader</p>
                   </div>
                   <span class="pill-tag accent-pill">14 MODS</span>
@@ -662,7 +703,7 @@
                   <button class="pill" data-mod-filter="launcher" data-i18n="mods_filter_launcher">By Launcher</button>
                 </div>
                 <div class="card-actions" style="margin-top:0">
-                  <button class="btn-secondary btn-sm" id="btn-check-mod-updates">🔄 <span data-i18n="mods_check_updates">Check Updates</span></button>
+                  <button class="btn-secondary btn-sm" id="btn-check-mod-updates"><span data-i18n="mods_check_updates">Check Updates</span></button>
                   <button class="btn-secondary btn-sm" id="btn-enable-all-mods">✓ <span data-i18n="mods_enable_all">Enable All</span></button>
                   <button class="btn-secondary btn-sm" id="btn-disable-all-mods">⏸ <span data-i18n="mods_disable_all">Disable All</span></button>
                 </div>
@@ -672,7 +713,7 @@
           </div>
 
           <div class="boost-group" data-boost-group="advanced">
-            <div class="boost-group-label">03 • ADVANCED SYSTEM &amp; QUICK-JOIN SERVERS</div>
+            <div class="boost-group-label">03 • ADVANCED SYSTEM</div>
             <div class="two-col">
               <div class="card">
                 <h3>Linux &amp; GPU Performance Flags</h3>
@@ -710,79 +751,6 @@
           </div>
         </section>
 
-        <!-- SERVERS TAB (Cracked Servers Hub + Saved Quick-Join) -->
-        <section class="tab-panel" id="tab-servers">
-          <div class="panel-header">
-            <div>
-              <h2 data-i18n="servers_hub_title">Cracked Servers Hub</h2>
-              <p class="muted" data-i18n="servers_hub_sub">Popular, fun offline-mode Minecraft servers — copy IP, save, or launch directly in 1 click</p>
-            </div>
-            <div class="header-actions-row">
-              <span class="tag-pill" id="servers-active-quickjoin-pill">Direct Menu</span>
-              <button class="btn-primary-sm" id="btn-ping-all-servers">📡 <span data-i18n="servers_ping_all">Ping All Servers</span></button>
-            </div>
-          </div>
-
-          <div class="partner-servers-section" id="partner-servers-section" hidden>
-            <div class="servers-section-head partner-head">
-              <div>
-                <h3 class="partner-title-row"><span>🤝</span> <span data-i18n="servers_partners_title">Partner Servers</span></h3>
-                <p class="muted" data-i18n="servers_partners_sub">Official servers partnered with Obsidian Client</p>
-              </div>
-              <span class="partner-crown-pill" id="partner-servers-count">★ 0</span>
-            </div>
-            <div class="partner-servers-grid" id="partner-servers-grid"></div>
-          </div>
-
-          <div class="servers-toolbar card">
-            <div class="servers-toolbar-top">
-              <div class="servers-search-grid">
-                <div class="servers-search-wrap">
-                  <input type="text" id="featured-servers-search" class="input" data-i18n-placeholder="servers_search_ph" placeholder="Search cracked servers, BedWars, SkyBlock, Lifesteal..." />
-                </div>
-                <div class="servers-direct-bar">
-                  <input type="text" id="srv-direct-ip-input" class="input mono" data-i18n-placeholder="servers_direct_connect_ph" placeholder="Direct Connect IP (e.g. blocksmc.com)..." />
-                  <button class="btn-primary-sm" id="btn-srv-direct-connect">⚡ <span data-i18n="servers_direct_connect_btn">Quick Connect</span></button>
-                </div>
-              </div>
-              <div class="filter-pills" id="servers-category-pills">
-                <button class="pill active" data-srv-cat="all" data-i18n="servers_cat_all">All Servers</button>
-                <button class="pill" data-srv-cat="arabic" data-i18n="servers_cat_arabic">Arabic</button>
-                <button class="pill" data-srv-cat="minigames" data-i18n="servers_cat_minigames">BedWars &amp; Minigames</button>
-                <button class="pill" data-srv-cat="pvp" data-i18n="servers_cat_pvp">PvP &amp; Lifesteal</button>
-                <button class="pill" data-srv-cat="skyblock" data-i18n="servers_cat_skyblock">SkyBlock</button>
-                <button class="pill" data-srv-cat="survival" data-i18n="servers_cat_survival">Survival &amp; Anarchy</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="servers-section-head">
-            <div>
-              <h3 data-i18n="servers_featured_title">Featured Cracked Servers</h3>
-              <p class="muted" data-i18n="servers_featured_sub">Hand-picked active servers that work with cracked &amp; offline accounts</p>
-            </div>
-            <span class="muted mono" id="featured-servers-count">12</span>
-          </div>
-          <div class="featured-servers-grid" id="featured-servers-grid"></div>
-
-          <div class="card servers-saved-card">
-            <div class="panel-header compact">
-              <div>
-                <h3 data-i18n="servers_saved_title">My Saved &amp; Quick-Join Servers</h3>
-                <p class="muted" data-i18n="servers_sub">Select a server to join automatically on launch</p>
-              </div>
-              <button class="btn-secondary btn-sm" id="btn-ping-servers">📡 <span data-i18n="ping_servers">Ping Servers</span></button>
-            </div>
-            <div class="stack-form">
-              <div class="two-col">
-                <input type="text" id="srv-name-input" class="input" placeholder="Server Name (e.g. PvP Arena)" />
-                <input type="text" id="srv-addr-input" class="input mono" placeholder="play.example.net:25565" />
-              </div>
-              <button class="btn-primary-sm" id="btn-add-server" data-i18n="servers_add_btn">Add Server</button>
-            </div>
-            <div class="servers-list compact-top" id="servers-list"></div>
-          </div>
-        </section>
 
         <!-- DOWNLOADS TAB -->
         <section class="tab-panel" id="tab-downloads">
@@ -799,7 +767,7 @@
                 <option value="16">16x Parallel (Ultra)</option>
               </select>
               <button class="btn-danger btn-sm" id="btn-cancel-all-downloads">✕ <span data-i18n="downloads_cancel_all">Cancel All</span></button>
-              <button class="btn-secondary btn-sm" id="btn-clear-finished-downloads">🧹 <span data-i18n="downloads_clear_finished">Clear Finished</span></button>
+              <button class="btn-secondary btn-sm" id="btn-clear-finished-downloads"><span data-i18n="downloads_clear_finished">Clear Finished</span></button>
             </div>
           </div>
 
@@ -818,7 +786,7 @@
             </div>
             <div class="dl-stat-card">
               <span class="dl-stat-label" data-i18n="downloads_engine">Download Mode</span>
-              <strong class="dl-stat-value" id="dl-stat-engine">⚡ Parallel Turbo</strong>
+              <strong class="dl-stat-value" id="dl-stat-engine">Parallel Turbo</strong>
             </div>
           </div>
 
@@ -839,12 +807,32 @@
           </div>
         </section>
 
-        <!-- VERSIONS TAB -->
+        <!-- PROFILES & VERSIONS TAB -->
         <section class="tab-panel" id="tab-versions">
           <div class="panel-header">
             <div>
+              <h2>Profiles &amp; Versions</h2>
+              <p class="muted" id="profiles-tab-subtitle">Create, switch, edit, or launch isolated Minecraft &amp; Horizon profiles</p>
+            </div>
+            <div class="card-actions" style="margin-top:0;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn-primary" id="btn-profiles-new">+ New Profile</button>
+              <button type="button" class="btn-secondary hidden" id="btn-profiles-new-horizon" style="border-color:rgba(249,115,22,0.55);color:#FF8A3D">+ Horizon (EXP)</button>
+              <button type="button" class="btn-secondary" id="btn-profiles-import">Import</button>
+            </div>
+          </div>
+
+          <div class="card toolbar-card" id="profiles-cards-section">
+            <div class="card-head-row" style="margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <h3 style="font-size:14px;margin:0;">My Profiles</h3>
+              <span class="pill-tag accent-pill" id="profiles-count-pill">1 Profile</span>
+            </div>
+            <div class="bento-instances" id="profiles-cards-grid"></div>
+          </div>
+
+          <div class="panel-header" style="margin-top:18px;">
+            <div>
               <h2 data-i18n="nav_versions">Versions</h2>
-              <p class="muted" id="mojang-summary" data-i18n="versions_subtitle">Full custom support from 1.8.9 PvP Classic up to 26.4 Next-Gen with automatic Java &amp; loader matching</p>
+              <p class="muted" id="mojang-summary" data-i18n="versions_subtitle">Full native support for Minecraft 1.20 through 26.4+ with automatic Java &amp; loader matching</p>
             </div>
             <button class="btn-secondary icon-btn" id="btn-refresh-mojang">
               <img src="icons/refresh.svg" alt="" />
@@ -854,7 +842,7 @@
 
           <div class="card toolbar-card">
             <div class="card-head-row" style="margin-bottom:8px;">
-              <h3 data-i18n="quick_picks_versions" style="font-size:13px;">Curated Era Quick-Picks (1.8.9 → 26.4)</h3>
+              <h3 data-i18n="quick_picks_versions" style="font-size:13px;">Curated 1.20+ Quick-Picks (1.20.1 → 26.4)</h3>
             </div>
             <div class="version-quick-grid" id="version-quick-picks"></div>
           </div>
@@ -863,7 +851,6 @@
             <div class="toolbar-row">
               <input type="text" id="version-search" class="input" data-i18n-placeholder="search_versions" placeholder="Search versions..." />
               <select id="version-loader-pick" class="select-sm">
-                <option value="vanilla">Vanilla</option>
                 <option value="fabric">Fabric</option>
                 <option value="forge">Forge</option>
                 <option value="neoforge">NeoForge</option>
@@ -879,8 +866,6 @@
               <button class="pill active" data-vera="all" data-i18n="era_all">All Eras</button>
               <button class="pill" data-vera="nextgen" data-i18n="era_nextgen">26.x Next-Gen</button>
               <button class="pill" data-vera="modern" data-i18n="era_modern">1.20 – 1.21</button>
-              <button class="pill" data-vera="mid" data-i18n="era_mid">1.13 – 1.19</button>
-              <button class="pill" data-vera="classic" data-i18n="era_classic">1.8.9 – 1.12</button>
               <button class="pill" data-vera="installed" data-i18n="era_installed">Installed Only</button>
             </div>
 
@@ -888,8 +873,6 @@
               <button class="pill active" data-vtype="all" data-i18n="all_versions">All Versions</button>
               <button class="pill" data-vtype="release" data-i18n="releases">Releases</button>
               <button class="pill" data-vtype="snapshot" data-i18n="snapshots">Snapshots</button>
-              <button class="pill" data-vtype="old_beta" data-i18n="old_beta">Old Beta</button>
-              <button class="pill" data-vtype="old_alpha" data-i18n="old_alpha">Old Alpha</button>
             </div>
           </div>
 
@@ -917,16 +900,21 @@
             <button class="btn-primary-sm" onclick="switchTab('settings')" data-i18n="open_api_settings">Configure API Key</button>
           </div>
 
+          <div id="horizon-mods-banner" class="alert-banner hidden" style="border-color:rgba(249,115,22,0.45)">
+            <span data-i18n="horizon_mods_banner">Horizon Profile Active — Browsing Official Horizon Mods Registry (.hmod) instead of Modrinth.</span>
+            <span class="pill-tag accent-pill">HORIZON REGISTRY (.hmod)</span>
+          </div>
+
           <div class="card modhub-target-bar">
             <div class="modhub-target-info">
               <span class="pill-tag accent-pill">TARGET PROFILE</span>
-              <strong id="modhub-target-label">Obsidian Default • MC 1.21.4 • FABRIC</strong>
+              <strong id="modhub-target-label">Astren Default • MC 26.4 • FABRIC</strong>
             </div>
             <div class="card-actions" style="margin-top:0">
-              <button class="btn-secondary btn-sm" id="btn-match-profile-filters">🎯 Match Active Profile</button>
+              <button class="btn-secondary btn-sm" id="btn-match-profile-filters">Match Active Profile</button>
               <button class="btn-secondary btn-sm" id="btn-modhub-import-jar" data-i18n="import_jar_btn">+ Import .jar</button>
-              <button class="btn-secondary btn-sm" id="btn-modhub-open-mods">📂 <span data-i18n="mods_folder_btn">Mods Folder</span></button>
-              <button class="btn-secondary btn-sm" onclick="switchTab('boost')">🧩 Manage Installed</button>
+              <button class="btn-secondary btn-sm" id="btn-modhub-open-mods"><span data-i18n="mods_folder_btn">Mods Folder</span></button>
+              <button class="btn-secondary btn-sm" onclick="switchTab('boost')">Manage Installed</button>
             </div>
           </div>
 
@@ -940,7 +928,7 @@
                 <option value="resourcepack">Resource Packs</option>
                 <option value="shader">Shaders</option>
               </select>
-              <input type="text" id="modpack-mc-filter" class="input input-sm" placeholder="MC (e.g. 1.21.4)" />
+              <input type="text" id="modpack-mc-filter" class="input input-sm" placeholder="MC (e.g. 26.4)" />
               <select id="modpack-loader-filter" class="select-sm">
                 <option value="all">All Loaders</option>
                 <option value="fabric">Fabric</option>
@@ -958,23 +946,23 @@
             </div>
             <div class="filter-pills compact-top" id="modpack-category-pills">
               <button class="pill active" data-mp-cat="all">All Categories</button>
-              <button class="pill" data-mp-cat="optimization">⚡ Optimization</button>
-              <button class="pill" data-mp-cat="utility">🛠️ Utility</button>
-              <button class="pill" data-mp-cat="adventure">⚔️ Combat &amp; Adventure</button>
-              <button class="pill" data-mp-cat="worldgen">🌍 Worldgen</button>
-              <button class="pill" data-mp-cat="decoration">✨ Decoration</button>
-              <button class="pill" data-mp-cat="technology">⚙️ Technology</button>
-              <button class="pill" data-mp-cat="library">📚 Library / API</button>
+              <button class="pill" data-mp-cat="optimization">Optimization</button>
+              <button class="pill" data-mp-cat="utility">Utility</button>
+              <button class="pill" data-mp-cat="adventure">Combat &amp; Adventure</button>
+              <button class="pill" data-mp-cat="worldgen">Worldgen</button>
+              <button class="pill" data-mp-cat="decoration">Decoration</button>
+              <button class="pill" data-mp-cat="technology">Technology</button>
+              <button class="pill" data-mp-cat="library">Library / API</button>
             </div>
           </div>
 
                     <div class="filter-pills modhub-quick-pills" id="modhub-quick-pills">
-            <button class="pill active" data-qtype="mod" data-qcat="all">🔥 Popular Mods</button>
-            <button class="pill" data-qtype="mod" data-qcat="optimization">⚡ Optimization / FPS</button>
-            <button class="pill" data-qtype="mod" data-qcat="utility">🗺️ Utility &amp; HUD</button>
-            <button class="pill" data-qtype="shader" data-qcat="all">✨ Shaders</button>
-            <button class="pill" data-qtype="resourcepack" data-qcat="all">🎨 Resource Packs</button>
-            <button class="pill" data-qtype="modpack" data-qcat="all">📦 Modpacks</button>
+            <button class="pill active" data-qtype="mod" data-qcat="all">Popular Mods</button>
+            <button class="pill" data-qtype="mod" data-qcat="optimization">Optimization / FPS</button>
+            <button class="pill" data-qtype="mod" data-qcat="utility">Utility &amp; HUD</button>
+            <button class="pill" data-qtype="shader" data-qcat="all">Shaders</button>
+            <button class="pill" data-qtype="resourcepack" data-qcat="all">Resource Packs</button>
+            <button class="pill" data-qtype="modpack" data-qcat="all">Modpacks</button>
           </div>
           <div class="modpacks-grid" id="modpacks-grid"></div>
           <div class="center-row">
@@ -996,10 +984,10 @@
           </div>
 
           <div class="boost-section-tabs" id="content-subtabs">
-            <button class="seg-btn active" data-content-sec="worlds">🌍 Worlds</button>
-            <button class="seg-btn" data-content-sec="resourcepacks">🎨 Resource Packs</button>
-            <button class="seg-btn" data-content-sec="shaders">✨ Shaders</button>
-            <button class="seg-btn" data-content-sec="screenshots">📸 Screenshots</button>
+            <button class="seg-btn active" data-content-sec="worlds">Worlds</button>
+            <button class="seg-btn" data-content-sec="resourcepacks">Resource Packs</button>
+            <button class="seg-btn" data-content-sec="shaders">Shaders</button>
+            <button class="seg-btn" data-content-sec="screenshots">Screenshots</button>
           </div>
 
           <!-- Worlds Panel -->
@@ -1049,7 +1037,7 @@
             <div class="panel-header compact">
               <div>
                 <h3>In-Game Screenshots Gallery</h3>
-                <p class="muted">View and clean up Minecraft screenshots directly inside Obsidian Client</p>
+                <p class="muted">View and clean up Minecraft screenshots directly inside Astren Client</p>
               </div>
             </div>
             <div class="screenshots-grid" id="screenshots-grid"></div>
@@ -1060,7 +1048,7 @@
         <section class="tab-panel" id="tab-skins">
           <div class="panel-header">
             <div>
-              <h2 data-i18n="skins_title">Obsidian Skin Studio</h2>
+              <h2 data-i18n="skins_title">Astren Skin Studio</h2>
               <p class="muted" data-i18n="skins_sub">Preview, customize, and apply skins for Official &amp; Cracked accounts</p>
             </div>
             <div class="card-actions" style="margin-top:0">
@@ -1155,8 +1143,8 @@
               <p class="muted" data-i18n="official_client_note">1-Click official Minecraft: Java Edition &amp; Xbox Game Pass login — no extra setup required:</p>
               <div class="stack-form">
                 <div class="two-col">
-                  <button class="btn-primary" id="btn-microsoft-device-login" data-i18n="add_official_device">Sign in with Microsoft (1-Click Code)</button>
-                  <button class="btn-secondary" id="btn-microsoft-login" data-i18n="add_official_browser">Sign in via Browser</button>
+                  <button class="btn-primary" id="btn-microsoft-login" data-i18n="add_official_browser">Sign in via Browser</button>
+                  <button class="btn-secondary" id="btn-microsoft-device-login" data-i18n="add_official_device">Sign in with Microsoft (1-Click Code)</button>
                 </div>
 
 
@@ -1191,7 +1179,7 @@
             </div>
             <div class="card-actions" style="margin-top:0">
               <button class="btn-primary-sm" id="btn-auto-ram" data-i18n="auto_ram_btn">Auto-Tune Optimal RAM</button>
-              <button class="btn-secondary btn-sm" id="btn-turbo-optimize">⚡ Clean Cache</button>
+              <button class="btn-secondary btn-sm" id="btn-turbo-optimize">Clean Cache</button>
               <button class="btn-secondary icon-btn" id="btn-refresh-java">
                 <img src="icons/refresh.svg" alt="" />
                 <span data-i18n="java_refresh">Refresh Java API</span>
@@ -1235,15 +1223,9 @@
               <div class="field">
                 <label data-i18n="opt_preset_label">Performance &amp; JVM Optimization Preset</label>
                 <select id="opt-jvm-preset">
-                  <option value="hyperdrive">⚡ Obsidian Turbo (Max FPS &amp; Smooth Frame Pacing)</option>
-                    <option value="obsidian_cloor">Obsidian Cloor (Universal Powerhouse — All Hardware Tiers)</option>
-                    <option value="obsidian_ultra">Obsidian Ultra (Recommended — Balanced High FPS)</option>
-                    <option value="obsidian_lokey">Obsidian Lokey (ZGC Rival for Low-End / 4–8GB PCs)</option>
-                  <option value="aikar">Aikar's Flags (Balanced / Heavy Modpacks)</option>
-                  <option value="zgc">Generational ZGC (Sub-ms Pauses, Java 21+)</option>
-                  <option value="fps">Competitive PvP FPS (Lightweight G1GC)</option>
-                  <option value="obsidian_mini">Obsidian Mini (Ultra-Lean Low-End / 4–6GB PC)</option>
-                  <option value="custom">Custom JVM Arguments</option>
+                  <option value="astren_ultra">Auto (Recommended)</option>
+                  <option value="balanced">Standard</option>
+                  <option value="low_ram">Low-RAM PC (2–4 GB)</option>
                 </select>
               </div>
               <div class="field">
@@ -1306,15 +1288,15 @@
             <div class="settings-grid">
               <div class="card" data-settings-panel="appearance">
                 <h3 data-i18n="appearance_section">Appearance &amp; Language</h3>
-                <p class="muted">Switch smoothly between Obsidian Dark and Pearl Light</p>
+                <p class="muted">Switch smoothly between Astren Dark and Pearl Light</p>
                 <div class="field compact-top">
                   <label data-i18n="theme_label">Appearance Mode</label>
                   <div class="theme-cards-row" id="settings-theme">
                     <button class="theme-choice-card seg-btn" data-theme-val="dark">
                       <span class="theme-swatch oled"></span>
                       <span>
-                        <strong data-i18n="theme_dark">Obsidian Dark</strong>
-                        <small>Obsidian Dark</small>
+                        <strong data-i18n="theme_dark">Astren Dark</strong>
+                        <small>Astren Dark</small>
                       </span>
                     </button>
                     <button class="theme-choice-card seg-btn" data-theme-val="light">
@@ -1335,6 +1317,34 @@
                   <div class="segmented" id="settings-lang">
                     <button class="seg-btn" data-lang-val="en">English (Primary)</button>
                     <button class="seg-btn" data-lang-val="ar">العربية (ثانوية)</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card" data-settings-panel="performance" id="fps-perf-settings-card" style="border-color:rgba(16,185,129,0.35)">
+                <div class="panel-header compact">
+                  <div>
+                    <h3 data-i18n="fps_perf_title">FPS-PERF Automatic Engine</h3>
+                    <p class="muted" data-i18n="fps_perf_sub">Runs a fast hardware benchmark every time AstrenClient starts and switches performance modes automatically.</p>
+                  </div>
+                  <span class="pill-tag" id="fps-perf-score-badge">Auto</span>
+                </div>
+                <div class="compact-top" style="display:flex;flex-direction:column;gap:12px">
+                  <label class="checkbox-row">
+                    <input type="checkbox" id="set-fps-perf-enabled" checked />
+                    <span data-i18n="fps_perf_enable_lbl">Run FPS-PERF automatically on client startup</span>
+                  </label>
+                  <div style="padding:10px 12px;border-radius:10px;background:rgba(249,115,22,0.08);border:1px solid rgba(249,115,22,0.28)">
+                    <label class="checkbox-row">
+                      <input type="checkbox" id="set-fps-perf-edit-mods" />
+                      <strong data-i18n="fps_perf_edit_mods_lbl">FPS-PERF can edit mods</strong>
+                    </label>
+                    <p class="muted" style="margin:6px 0 0 24px;font-size:12px;line-height:1.5" data-i18n="fps_perf_edit_mods_desc">
+                      Allows FPS-PERF to automatically install, update, or disable performance mods inside your instance mods/ folder based on your PC benchmark. Risk: Low–Moderate — may conflict with custom modpacks or servers requiring an exact mod list. Off by default for safety.
+                    </p>
+                  </div>
+                  <div class="card-actions" style="margin-top:2px">
+                    <button class="btn-secondary btn-sm" id="btn-fps-perf-rescan" data-i18n="fps_perf_rescan_btn">Run Fast FPS-PERF Scan Now</button>
                   </div>
                 </div>
               </div>
@@ -1361,7 +1371,7 @@
                 </label>
                 <label class="checkbox-row">
                   <input type="checkbox" id="cfg-hide-on-start" />
-                  <span data-i18n="hide_on_start">Hide Obsidian Client while Minecraft is running</span>
+                  <span data-i18n="hide_on_start">Hide Astren Client while Minecraft is running</span>
                 </label>
                 <label class="checkbox-row">
                   <input type="checkbox" id="cfg-discord-rpc" checked />
@@ -1371,6 +1381,11 @@
                   <input type="checkbox" id="cfg-discord-rpc-server" checked />
                   <span data-i18n="discord_rpc_show_server">Show server address in Discord RPC</span>
                 </label>
+                <label class="checkbox-row" style="margin-top:6px">
+                  <input type="checkbox" id="cfg-experimental-mode" />
+                  <span data-i18n="experimental_mode_enable">Experimental Mode (Unlock Horizon Rust 26.4.1 Engine)</span>
+                </label>
+                <p class="muted" style="font-size:12px;margin:2px 0 8px 26px" data-i18n="experimental_mode_hint">Opt-in toggle for experimental runtimes like Horizon (Minecraft 26.4.1 in Rust). Off by default.</p>
                 <div class="field compact-top">
                   <label data-i18n="data_path">Client Data Directory</label>
                   <input type="text" id="cfg-app-dir" class="input mono" readonly />
@@ -1426,7 +1441,7 @@
               </div>
             </div>
           </div>
-                    <div class="muted" style="text-align:center;font-size:11px;opacity:0.72;padding:12px 0 4px;">Copyright &copy; 2026 Obsidian Client &bull; Open Source (MIT License)</div>
+                    <div class="muted" style="text-align:center;font-size:11px;opacity:0.72;padding:12px 0 4px;">Copyright &copy; 2026 Astren Client &bull; Open Source (MIT License)</div>
           </section>
 
         <!-- UPDATE TAB -->
@@ -1441,8 +1456,8 @@
           <div class="card">
             <div class="panel-header compact">
               <div>
-                <h3>Obsidian Client <span class="version-chip">v2.4.0</span></h3>
-                <p class="muted" id="update-status-text">Ready to check https://github.com/omar9devx/obsidian-client/releases</p>
+                <h3>Astren Client <span class="version-chip">v1.0.0</span></h3>
+                <p class="muted" id="update-status-text">Ready to check https://github.com/omar9devx/astren-client/releases</p>
               </div>
               <button class="btn-primary hidden" id="btn-apply-launcher-update" data-i18n="update_apply_btn">Update Now (Keep All Data)</button>
             </div>
@@ -1487,7 +1502,7 @@
   <div id="palette-overlay" class="modal-overlay hidden">
     <div class="modal-card palette-card">
       <div class="modal-head">
-        <h3>⌘ Obsidian Quick Actions</h3>
+        <h3>⌘ Astren Quick Actions</h3>
         <button class="btn-icon" id="btn-close-palette">✕</button>
       </div>
       <div class="palette-search-wrap">
@@ -1544,7 +1559,6 @@
           <div class="field">
             <label data-i18n="select_loader">Mod Loader</label>
             <select id="edit-prof-loader">
-              <option value="vanilla">Vanilla</option>
               <option value="fabric">Fabric</option>
               <option value="forge">Forge</option>
               <option value="neoforge">NeoForge</option>
@@ -1592,10 +1606,6 @@
             <option value="1.21.4">1.21.4</option>
             <option value="1.21.1">1.21.1</option>
             <option value="1.20.4">1.20.4</option>
-            <option value="1.19.4">1.19.4</option>
-            <option value="1.16.5">1.16.5</option>
-            <option value="1.12.2">1.12.2</option>
-            <option value="1.8.9">1.8.9</option>
           </select>
         </div>
       </div>
@@ -1604,11 +1614,14 @@
         <div class="field">
           <label data-i18n="select_loader">Mod Loader</label>
           <div class="pw-loader-grid" id="pw-loader-grid">
-            <button type="button" class="pw-choice active" data-pw-loader="vanilla"><strong>Vanilla</strong><small>Pure Minecraft</small></button>
-            <button type="button" class="pw-choice" data-pw-loader="fabric"><strong>Fabric</strong><small>Fastest FPS Mods</small></button>
+            <button type="button" class="pw-choice active" data-pw-loader="fabric"><strong>Fabric</strong><small>Fastest FPS Mods</small></button>
             <button type="button" class="pw-choice" data-pw-loader="forge"><strong>Forge</strong><small>Classic Modpacks</small></button>
             <button type="button" class="pw-choice" data-pw-loader="neoforge"><strong>NeoForge</strong><small>Modern Forge</small></button>
             <button type="button" class="pw-choice" data-pw-loader="quilt"><strong>Quilt</strong><small>Fabric-Compatible</small></button>
+            <button type="button" class="pw-choice hidden" id="pw-loader-horizon" data-pw-loader="horizon"><strong>Horizon <span class="pill-tag accent-pill" style="font-size:10px;padding:1px 5px">EXP</span></strong><small>Rust Engine • 26.4.1</small></button>
+          </div>
+          <div id="pw-horizon-notice" class="alert-banner hidden" style="margin-top:10px;border-color:rgba(249,115,22,0.45)">
+            <span data-i18n="horizon_notice_short">Experimental Rust Engine (26.4.1): Uses official Horizon mods (.hmod) + wgpu/GPU tuning. Fabric, AstrenMize &amp; AstrenShifter are disabled.</span>
           </div>
         </div>
       </div>
@@ -1656,8 +1669,8 @@
   <!-- FIRST-TIME WELCOME DIALOG -->
   <div id="wizard-overlay" class="modal-overlay hidden">
     <div class="wizard-card">
-      <img src="icons/obsidian.svg" class="wizard-logo" alt="Obsidian Client" />
-      <h1 data-i18n="wizard_welcome">Welcome to Obsidian Client</h1>
+      <img src="icons/astren.svg" class="wizard-logo" alt="Astren Client" />
+      <h1 data-i18n="wizard_welcome">Welcome to Astren Client</h1>
       <p class="muted" data-i18n="wizard_desc">Choose your Minecraft version, account mode, and appearance. All changes save automatically.</p>
 
       <div class="wizard-two-col">
@@ -1672,7 +1685,7 @@
         <div class="wizard-section">
           <h4 data-i18n="wizard_step2">2. Appearance</h4>
           <div class="segmented full" id="wizard-theme">
-            <button class="seg-btn" data-theme-val="dark" data-i18n="theme_dark">Obsidian Dark</button>
+            <button class="seg-btn" data-theme-val="dark" data-i18n="theme_dark">Astren Dark</button>
             <button class="seg-btn" data-theme-val="light" data-i18n="theme_light">Pearl Light</button>
           </div>
         </div>
@@ -1684,20 +1697,17 @@
 
       <div class="wizard-two-col">
         <div class="wizard-section">
-          <h4 data-i18n="select_version">3. Minecraft Version</h4>
+          <h4 data-i18n="wizard_step_version">3. Minecraft Version</h4>
           <select id="wizard-version-select">
             <option value="1.21.4">1.21.4 (Latest Release)</option>
             <option value="1.21.1">1.21.1</option>
             <option value="1.20.4">1.20.4</option>
-            <option value="1.16.5">1.16.5</option>
-            <option value="1.8.9">1.8.9</option>
           </select>
         </div>
         <div class="wizard-section">
           <h4 data-i18n="select_loader">Mod Loader</h4>
           <select id="wizard-loader-select">
             <option value="fabric" selected>Fabric (Recommended)</option>
-            <option value="vanilla">Vanilla</option>
             <option value="forge">Forge</option>
             <option value="neoforge">NeoForge</option>
             <option value="quilt">Quilt</option>
@@ -1720,25 +1730,24 @@
         </div>
       </div>
 
-      <button class="btn-launch full compact-top" id="btn-wizard-finish" data-i18n="wizard_finish">Save &amp; Enter Obsidian Client</button>
+      <button class="btn-launch full compact-top" id="btn-wizard-finish" data-i18n="wizard_finish">Save &amp; Enter Astren Client</button>
     </div>
   </div>
 
-  <script src="app.js"></script>
 
   <!-- Pre-Flight System Health Check Modal -->
   <div class="modal-overlay hidden" id="preflight-modal">
     <div class="modal-card">
       <div class="modal-head">
         <div>
-          <h3>🩺 Pre-Flight System &amp; Vulkan Diagnostics</h3>
+          <h3>Pre-Flight System &amp; Vulkan Diagnostics</h3>
           <p class="muted">Quick health check for Account, Memory, Graphics &amp; Mods</p>
         </div>
         <button class="btn-icon" id="btn-close-preflight" title="Close">✕</button>
       </div>
       <div class="preflight-list" id="preflight-list"></div>
       <div class="card-actions" style="justify-content:space-between;margin-top:14px">
-        <button class="btn-primary-sm" id="btn-preflight-hyperdrive">⚡ Apply FPS Boost</button>
+        <button class="btn-primary-sm" id="btn-preflight-hyperdrive">Apply FPS Boost</button>
         <button class="btn-secondary btn-sm" id="btn-preflight-recheck">↻ Re-Check</button>
       </div>
     </div>
@@ -1747,48 +1756,75 @@
 
   <!-- ULTRA-PERF Deep Calibration Confirmation & Progress Modal -->
   <div class="modal-overlay hidden" id="ultra-perf-modal">
-    <div class="modal-card ultra-perf-modal-card">
-      <div class="modal-head">
-        <div>
-          <h3>⚡ <span data-i18n="ultra_perf_title">ULTRA-PERF Deep Hardware &amp; Software Calibration</span></h3>
-          <p class="muted" data-i18n="ultra_perf_subtitle">Exhaustive per-component scan &amp; zero-crash FPS optimization for your exact PC/Mac</p>
+    <div class="modal-card ultra-perf-modal-card up-cockpit-card">
+      <div class="modal-head up-cockpit-head">
+        <div class="up-head-brand">
+          <div class="up-head-emblem">
+            <img src="icons/astren-logo.png" alt="Astren">
+          </div>
+          <div class="up-head-copy">
+            <div class="up-head-title-row">
+              <h3><span data-i18n="ultra_perf_title">ULTRA-PERF Deep Hardware &amp; Software Calibration</span></h3>
+              <span class="up-status-pill" id="up-modal-status-pill">STANDBY</span>
+            </div>
+            <p class="muted" data-i18n="ultra_perf_subtitle">Exhaustive per-component scan &amp; zero-crash FPS optimization for your exact PC/Mac</p>
+          </div>
         </div>
         <button class="btn-icon" id="btn-close-ultra-perf" title="Close">✕</button>
       </div>
 
-      <div class="ultra-perf-warning-box" id="ultra-perf-warning-box">
-        <span class="ultra-perf-warn-icon">⏱️</span>
-        <span data-i18n="ultra_perf_time_warn">Heads up: Full deep calibration may take 10+ minutes depending on your hardware and internet speed. Please keep Obsidian Client open until finished.</span>
+      <div class="ultra-perf-warning-box up-notice-bar" id="ultra-perf-warning-box">
+        <span class="up-notice-icon" aria-hidden="true">⚡</span>
+        <span data-i18n="ultra_perf_time_warn">Full hardware probe, live JDK GC arena, and automatic rollback snapshot (~30–90s). Restore your original settings anytime in 1 click.</span>
       </div>
 
-      <ul class="ultra-perf-steps" id="ultra-perf-steps">
-        <li data-i18n="ultra_perf_step_1">Deep hardware scan: CPU cores &amp; benchmark, GPU model/driver, RAM headroom &amp; SSD/HDD speed</li>
-        <li data-i18n="ultra_perf_step_2">Software, Java runtime &amp; mod conflict audit (quarantines known crash &amp; FPS-cap mods)</li>
-        <li data-i18n="ultra_perf_step_3">Deterministic multi-factor solver for optimal JVM GC, RAM, Sodium &amp; options.txt settings</li>
-        <li data-i18n="ultra_perf_step_4">Installs &amp; verifies conflict-free FPS mods tailored strictly to your OS and GPU</li>
-      </ul>
+      <div class="ultra-perf-steps up-pipeline-grid" id="ultra-perf-steps">
+        <div class="up-step-card" data-step="1">
+          <div class="up-step-top"><span class="up-step-num mono">01</span><span class="up-step-dot"></span></div>
+          <p data-i18n="ultra_perf_step_1">Deep hardware scan: CPU cores &amp; benchmark, GPU model/driver, RAM headroom &amp; SSD/HDD speed</p>
+        </div>
+        <div class="up-step-card" data-step="2">
+          <div class="up-step-top"><span class="up-step-num mono">02</span><span class="up-step-dot"></span></div>
+          <p data-i18n="ultra_perf_step_2">Software, Java runtime &amp; mod conflict audit (quarantines known crash &amp; FPS-cap mods)</p>
+        </div>
+        <div class="up-step-card" data-step="3">
+          <div class="up-step-top"><span class="up-step-num mono">03</span><span class="up-step-dot"></span></div>
+          <p data-i18n="ultra_perf_step_3">Deterministic multi-factor solver for optimal JVM GC, RAM, Sodium &amp; options.txt settings</p>
+        </div>
+        <div class="up-step-card" data-step="4">
+          <div class="up-step-top"><span class="up-step-num mono">04</span><span class="up-step-dot"></span></div>
+          <p data-i18n="ultra_perf_step_4">Installs &amp; verifies conflict-free FPS mods tailored strictly to your OS and GPU</p>
+        </div>
+      </div>
 
-      <div class="ultra-perf-progress-wrap hidden" id="ultra-perf-progress-wrap">
+      <div class="ultra-perf-progress-wrap up-live-console hidden" id="ultra-perf-progress-wrap">
         <div class="progress-head">
-          <span id="ultra-perf-stage">Initializing...</span>
-          <span id="ultra-perf-percent">0%</span>
+          <div class="up-stage-wrap">
+            <span class="up-live-pulse"></span>
+            <span id="ultra-perf-stage">Initializing...</span>
+          </div>
+          <span class="mono up-pct-readout" id="ultra-perf-percent">0%</span>
         </div>
-        <div class="progress-track">
-          <div class="progress-fill" id="ultra-perf-fill" style="width: 0%"></div>
+        <div class="progress-track up-progress-track">
+          <div class="progress-fill up-progress-fill-neon" id="ultra-perf-fill" style="width: 0%"></div>
         </div>
-        <p class="muted" id="ultra-perf-detail" style="margin-top:6px;font-size:12px;"></p>
+        <p class="muted mono up-live-detail" id="ultra-perf-detail"></p>
       </div>
 
-      <div class="ultra-perf-report-grid hidden" id="ultra-perf-report-grid"></div>
+      <div class="ultra-perf-report-grid up-dashboard-grid hidden" id="ultra-perf-report-grid"></div>
 
-      <div class="card-actions" style="justify-content:flex-end;gap:10px;margin-top:16px" id="ultra-perf-actions">
-        <button class="btn-secondary btn-sm" id="btn-ultra-perf-cancel" data-i18n="ultra_perf_cancel">Cancel</button>
-        <button class="btn-secondary btn-sm hidden" id="btn-ultra-perf-disable" data-i18n="ultra_perf_disable">Disable ULTRA-PERF</button>
-        <button class="btn-primary-sm" id="btn-ultra-perf-confirm" data-i18n="ultra_perf_confirm">Start ULTRA-PERF (+10 min)</button>
+      <div class="card-actions up-footer-bar" id="ultra-perf-actions">
+        <span class="up-footer-hint muted">Astren Engine · 1-Click Safe Rollback</span>
+        <div class="up-footer-btns">
+          <button class="btn-secondary btn-sm" id="btn-ultra-perf-cancel" data-i18n="ultra_perf_cancel">Cancel</button>
+          <button class="btn-danger btn-sm hidden" id="btn-ultra-perf-disable" data-i18n="ultra_perf_disable">Disable ULTRA-PERF</button>
+          <button class="btn-primary-sm up-cta-btn" id="btn-ultra-perf-confirm" data-i18n="ultra_perf_confirm">Run ULTRA-PERF Calibration</button>
+        </div>
       </div>
     </div>
   </div>
 
-  <div id="obsidian-rail-tooltip" class="obsidian-floating-tooltip" role="tooltip" aria-hidden="true"></div>
+  <div id="astren-rail-tooltip" class="astren-floating-tooltip" role="tooltip" aria-hidden="true"></div>
+  <script src="app.js"></script>
 </body>
 </html>
