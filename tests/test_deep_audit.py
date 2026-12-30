@@ -193,7 +193,7 @@ console.log("NODE_DOM_BOOT_OK:" + ids.size + ":listeners=" + domReadyListeners.l
         self.assertIn('GITHUB_OWNER = "omar9devx"', (ROOT / "launcher/updater.py").read_text(encoding="utf-8"))
         self.assertIn("omar9devx/astren-client", (ROOT / "launcher/discord_rpc.py").read_text(encoding="utf-8"))
         for p in sorted(ROOT.rglob("*")):
-            if not p.is_file() or "__pycache__" in p.parts:
+            if not p.is_file() or any(d in p.parts for d in ("__pycache__", ".venv", ".git", "node_modules", "dist", "build", "dist_win", "build_win", "target")):
                 continue
             if p.suffix not in {".py", ".js", ".html", ".css", ".java", ".yml", ".json", ".toml", ".nsi", ".ps1", ".sh"}:
                 continue
