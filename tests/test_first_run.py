@@ -14,7 +14,7 @@ def _clean_env(**extra):
     return env
 
 
-@unittest.skipUnless(shutil.which("bash"), "bash required")
+@unittest.skipUnless(os.name != "nt" and shutil.which("bash"), "POSIX bash required")
 class FirstRunTests(unittest.TestCase):
     def test_failed_python_dependency_install_does_not_start_app(self):
         with tempfile.TemporaryDirectory() as t:
