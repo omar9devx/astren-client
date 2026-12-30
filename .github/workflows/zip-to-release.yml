@@ -216,7 +216,7 @@ jobs:
       - name: Build Windows Portable EXE + NSIS Setup EXE
         shell: pwsh
         run: |
-          .\build_exe.ps1
+          .\build_exe.ps1 -OneFile
           $Makensis = Get-Command makensis -ErrorAction SilentlyContinue
           if (-not $Makensis -and (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
             $Makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
