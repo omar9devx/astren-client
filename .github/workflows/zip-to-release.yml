@@ -310,7 +310,7 @@ jobs:
         env:
           APP_VER: ${{ needs.unpack-and-sync.outputs.version }}
         run: |
-          chmod +x *.sh
+          chmod +x *.sh *.command
           bash ./build_macos.sh
           codesign --verify --deep --strict dist/AstrenClient.app
           ./dist/AstrenClient.app/Contents/MacOS/AstrenClient --smoke-test
