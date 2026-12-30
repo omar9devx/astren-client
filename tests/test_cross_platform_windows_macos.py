@@ -99,6 +99,7 @@ class TestCrossPlatformWindowsMacOS(unittest.TestCase):
 
         with (
             mock.patch.object(sys, "platform", "darwin"),
+            mock.patch.object(os, "name", "posix"),
             mock.patch.dict(os.environ, {}, clear=True),
         ):
             obsidian_app._configure_windows_and_macos_runtime()
