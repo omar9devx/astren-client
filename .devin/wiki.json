@@ -1,0 +1,306 @@
+{
+  "repo_notes": [
+    {
+      "content": "AstrenClient v1.0.0 (MIT License, official repository: omar9devx/astren-client) is a cross-platform Minecraft Java Edition launcher and modded client ecosystem combining: (1) a Python 3 / pywebview desktop backend (app.py + launcher/), (2) a vanilla HTML/CSS/JS 14-tab frontend (ui/) with Ember Slate dark theme, Pearl Light theme, and full English/Arabic RTL support, (3) a 65-command panic-free native Rust core binary (rust_core/ -> astren-core, powering AstrenLaunch Turbo v2.1), (4) two clean-room MIT in-game Java mods (astren-mize/ and astren-shifter/), and (5) an experimental Horizon (v0.2.97) Rust Minecraft runtime adapter."
+    },
+    {
+      "content": "Non-negotiable architectural invariants across the entire repository: (1) Minecraft 1.20+ ONLY (1.20.0+, 1.20.x, 1.21.x, 26.x+, 23w12a+ snapshots); (2) Modded-Only (Fabric, Quilt, NeoForge, Forge — zero Vanilla loader support); (3) Zero minecraft-launcher-lib dependency (launching and installation are natively implemented via AstrenLaunch Turbo v2.1 in Python + Rust); (4) Zero .unwrap() or panic!() calls in rust_core/src/*.rs production code."
+    },
+    {
+      "content": "Verified quality & CI baseline: 485 Python tests (unit, security matrix, adversarial, 7-tier hardware, cross-platform Windows/macOS contracts, deep audit), 24 Rust release tests (cargo test --release), 58 AstrenMize Java CoreSelfTest checks, 45 AstrenShifter Java CoreSelfTest checks, JS syntax + 231-button UI E2E + Shift Studio renderer checks, CSS brace balance check (648 pairs), and native GitHub Actions builds + smoke-tests for Windows x64 (Portable EXE + NSIS Setup), Linux x86_64 (Portable + Installer AppImage), macOS arm64 (DMG + Portable ZIP), and AstrenShifter Core JAR."
+    }
+  ],
+  "pages": [
+    {
+      "title": "Overview",
+      "purpose": "Executive architectural overview of AstrenClient v1.0.0 (omar9devx/astren-client), its 5-layer multi-language stack (Python backend, pywebview frontend, 65-command Rust core astren-core, AstrenMize & AstrenShifter Java mods, and Horizon runtime adapter), strict product invariants, and navigation to all subsystem sections.",
+      "page_notes": [
+        {
+          "content": "Include a high-level architecture diagram showing JS (ui/app.js) <-> pywebview IPC (LauncherBridge in app.py) <-> Python engine (launcher/) <-> Rust CLI/stdio daemon (astren-core) <-> JVM / Fabric / Quilt / NeoForge / Forge + AstrenMize + AstrenShifter + Horizon."
+        }
+      ]
+    },
+    {
+      "title": "Architecture & Hard Invariants",
+      "purpose": "Documents the non-negotiable engineering rules enforced by tests and runtime validators: MC 1.20+ version floor (including 26.x+ and 23w12a+ snapshots), modded-only loader policy (zero Vanilla), elimination of minecraft-launcher-lib in favor of AstrenLaunch Turbo v2.1, panic-free Rust code (zero .unwrap()/panic!()), and repository ownership pinned to omar9devx/astren-client.",
+      "parent": "Overview",
+      "page_notes": [
+        {
+          "content": "Cross-reference the exact test suites enforcing these invariants: tests/test_deep_audit.py, tests/test_astren_client.py, and tests/test_hardcore_stress_and_contracts.py."
+        }
+      ]
+    },
+    {
+      "title": "Getting Started & Developer Workflow",
+      "purpose": "Covers local development and end-user bootstrapping across Windows, Linux, and macOS: requirements.txt, START-HERE.bat (UTF-8 chcp 65001, PYTHONUTF8=1, pythonw.exe, .astren-deps-ready), START-HERE.command (Homebrew/macOS Python paths, com.apple.quarantine handling, PYWEBVIEW_GUI=cocoa), START-HERE.sh, run_linux.sh, install_linux.sh, and dev.py / Makefile commands (test, doctor, fps-report, build-rust, run, clean).",
+      "parent": "Overview",
+      "page_notes": [
+        {
+          "content": "Document the 4-stage dev.py test orchestrator (Python unit tests, JS syntax + UI E2E + Shift Studio, CSS brace balance, and shell script bash -n checks)."
+        }
+      ]
+    },
+    {
+      "title": "Application Entrypoint & LauncherBridge",
+      "purpose": "Deep dive into app.py: startup sequence, _configure_windows_and_macos_runtime() (Windows Per-Monitor V2 DPI awareness, AppUserModelID, WebView2 GPU flags, macOS OBJC_DISABLE_INITIALIZE_FORK_SAFETY and Cocoa stability), _unblock_windows_zone_identifiers() (NTFS :Zone.Identifier MotW cleanup), Linux WebKit2GTK helper resolution (hooks/rth_webkit.py), pywebview window lifecycle, headless --smoke-test mode, LauncherBridge JS-Python IPC methods, background daemon threads, and _emit_event push notifications.",
+      "parent": "Overview",
+      "page_notes": [
+        {
+          "content": "Document LauncherBridge.__init__ and get_bootstrap_state() performance budgets, frozen stdio logging to launcher-boot.log on Windows, and the astren_ultra default preset."
+        }
+      ]
+    },
+    {
+      "title": "AstrenLaunch Turbo & Core Launcher Engine",
+      "purpose": "Overview of the Python backend engine in launcher/ that orchestrates MC 1.20+ game installation, modded launching, account authentication, Modrinth/CurseForge integration, Java runtime provisioning, and experimental Horizon runtime execution.",
+      "page_notes": [
+        {
+          "content": "Summarize how launcher/engine.py coordinates astren_launch.py, game_installer.py, download_manager.py, java_manager.py, rust_bridge.py, mize_manager.py, shifter_manager.py, and horizon_runtime.py."
+        }
+      ]
+    },
+    {
+      "title": "Native Launch Pipeline & Instance Lifecycle",
+      "purpose": "Details launcher/astren_launch.py, launcher/engine.py, and launcher/game_installer.py: zero-dependency native JVM command synthesis (AstrenLaunch Turbo v2.1 without minecraft-launcher-lib), classpath construction, natives extraction, asset index verification, MC 1.20+ modded-only profile lifecycle (Fabric, Quilt, NeoForge, Forge), Unicode/Arabic + spaces path safety, loader installer metadata, protected mods folder handling, and automatic migration of legacy Vanilla profiles to Fabric.",
+      "parent": "AstrenLaunch Turbo & Core Launcher Engine",
+      "page_notes": [
+        {
+          "content": "Explain the two-stage verification and command-generation contract (astren-launch-verify and astren-launch-cmd --stdin) and seamless fallback to pure Python when astren-core is unavailable."
+        }
+      ]
+    },
+    {
+      "title": "Authentication, Accounts & Token Redaction",
+      "purpose": "Covers launcher/auth.py and app.py (_public_account): Microsoft OAuth/Minecraft account flows, offline account profiles, skin customization hooks, and strict defensive secret redaction that strips any key containing token, secret, password, cookie, credential, private_key, or auth_key before crossing the JS-Python IPC bridge.",
+      "parent": "AstrenLaunch Turbo & Core Launcher Engine",
+      "page_notes": [
+        {
+          "content": "Highlight the security boundary between stored credentials in ConfigStore and sanitized public account objects exposed to the WebView frontend."
+        }
+      ]
+    },
+    {
+      "title": "Modrinth/CurseForge APIs & Pooled Download Manager",
+      "purpose": "Details launcher/apis.py and launcher/download_manager.py: searching and installing mods, modpacks, resource packs, and shaders from Modrinth and CurseForge, HTTPAdapter connection pooling (pool_connections=32, pool_maxsize=32), concurrent downloads, retry/backoff logic, and SHA-256/SHA-512 integrity checks.",
+      "parent": "AstrenLaunch Turbo & Core Launcher Engine",
+      "page_notes": [
+        {
+          "content": "Explain how download_manager.py delegates heavy multi-file batches to astren-core when present and falls back cleanly to pooled Python requests/niquests."
+        }
+      ]
+    },
+    {
+      "title": "Java Runtime Management & Adoptium Provisioning",
+      "purpose": "Covers launcher/java_manager.py: local JVM discovery (accelerated by Rust pre-scan), automatic Minecraft 1.20+-to-Java 17/21+ version mapping, Eclipse Adoptium API downloads, SHA-256 verification, Zip-Slip-safe archive extraction, and auto vs. manual Java binary resolution.",
+      "parent": "AstrenLaunch Turbo & Core Launcher Engine",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Experimental Horizon Runtime (v0.2.97)",
+      "purpose": "Details launcher/horizon_runtime.py and rust_core/src/horizon_engine.rs: optional integration with the Horizon Rust Minecraft runtime (v0.2.97), runtime CLI flag probing, semver update checks, horizon-resources.json verification, User-Agent pinning to omar9devx/astren-client, and Windows NTFS :Zone.Identifier unblocking.",
+      "parent": "AstrenLaunch Turbo & Core Launcher Engine",
+      "page_notes": [
+        {
+          "content": "Clearly distinguish Horizon as an experimental Rust runtime adapter coexisting with the standard Java/modded pipeline."
+        }
+      ]
+    },
+    {
+      "title": "Platform, Configuration, Security & Services",
+      "purpose": "Overview of OS-specific utilities, hardened configuration persistence, bilingual localization, input validation, GitHub self-updater, Discord RPC, and telemetry services in launcher/.",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Cross-Platform Utilities & Configuration Store",
+      "purpose": "Covers launcher/platform_utils.py (OS/CPU arch detection, XDG/AppData/Application Support paths, Linux GameMode & MangoHud, macOS Apple Silicon/Rosetta & power checks, Windows helpers) and launcher/config.py (atomic JSON persistence, POSIX 0600 permission enforcement on load/save, Windows DPAPI _dpapi_protect/_dpapi_unprotect with fail-closed non-Windows guards, default schema with fabric/astren_ultra/normal priority, and automatic legacy default migration).",
+      "parent": "Platform, Configuration, Security & Services",
+      "page_notes": [
+        {
+          "content": "Document the security hardening verified in tests/test_review_fixes.py (0600 permissions and fail-closed DPAPI behavior)."
+        }
+      ]
+    },
+    {
+      "title": "Internationalization (EN/AR RTL), Validators & Discord RPC",
+      "purpose": "Covers launcher/i18n.py (complete English and Arabic translation tables including nav_profiles, nav_packs, nav_logs, nav_java, and RTL layout metadata), launcher/validators.py (strict HTTPS URL validation, host allowlisting, path-traversal prevention, input sanitization), launcher/discord_rpc.py (Discord IPC Rich Presence linked to omar9devx/astren-client with graceful no-op fallback), and astren-telemetry.json.",
+      "parent": "Platform, Configuration, Security & Services",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "GitHub Auto-Updater & Integrity Verification",
+      "purpose": "Details launcher/updater.py: GitHub Releases API polling pinned exclusively to omar9devx/astren-client, semver parsing, platform/mode asset selection (Windows Portable EXE vs. NSIS Setup EXE via Uninstall.exe detection, Linux AppImage, macOS DMG/Portable), redirect host whitelisting, 512 MB download cap, mandatory SHA-256 verification, pre-update 0600 config backups, and Windows portable self-swap batch script generation.",
+      "parent": "Platform, Configuration, Security & Services",
+      "page_notes": [
+        {
+          "content": "Include exact security guarantees from COMPATIBILITY.md and RELEASE_AUDIT.md: SHA-256 integrity check against GitHub release metadata, path-traversal rejection, and zero HTTP downgrade."
+        }
+      ]
+    },
+    {
+      "title": "In-Game Mods: AstrenMize & AstrenShifter",
+      "purpose": "Overview of the two clean-room MIT Java mods integrated directly into AstrenClient v1.0.0: AstrenMize (performance engine & Ember Slate UI overhaul) and AstrenShifter (45-module HUD & PvP/Esports client suite).",
+      "page_notes": [
+        {
+          "content": "Highlight how the launcher manages, builds/syncs, and configures both mods from the UI without requiring manual setup."
+        }
+      ]
+    },
+    {
+      "title": "AstrenMize Optimization Engine & Ember Slate UI",
+      "purpose": "Details astren-mize/ and launcher/mize_manager.py: multi-version Java architecture (core/, src/, versions/1.20-1.21/), MizeDraw.java custom Ember Slate in-game rendering, optimization toggles, Fabric mod metadata (fabric.mod.json), build_mize.sh, and the 58-test MizeCoreSelfTest verification suite.",
+      "parent": "In-Game Mods: AstrenMize & AstrenShifter",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "AstrenShifter 45-Module HUD & Zero-Overlap Presets",
+      "purpose": "Details astren-shifter/ and launcher/shifter_manager.py: 45 modular HUD and gameplay features, 7 geometrically verified zero-overlap presets (PvP, Esports, BedWars, Crystal, FPS, Survival, Minimal), HudOverlayRenderer.java (including cached scoreboard reflection lookups) and ShifterMenuScreen.java across versions/1.20-1.21/ and src/, _JAVAC_CACHE compilation cache, and live Shift Studio synchronization.",
+      "parent": "In-Game Mods: AstrenMize & AstrenShifter",
+      "page_notes": [
+        {
+          "content": "Document the 7 presets and explain how shifter_manager.py keeps HUD widget coordinates geometrically non-overlapping on the 276px .shifter-hud-stage."
+        }
+      ]
+    },
+    {
+      "title": "Multi-Loader Mod Packaging & Java Core Self-Tests",
+      "purpose": "Covers multi-loader mod metadata (fabric.mod.json, META-INF/mods.toml for Forge, META-INF/neoforge.mods.toml for NeoForge), resource bundling inside AstrenClient.spec, .github/workflows/build-mize-jars.yml and build-shifter-jars.yml, and standalone javac/java execution of MizeCoreSelfTest (58/58) and AstrenShifter CoreSelfTest (45/45).",
+      "parent": "In-Game Mods: AstrenMize & AstrenShifter",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Performance, Hardware Tuning & Diagnostics",
+      "purpose": "Overview of AstrenClient's FPS optimization engine, 7-tier hardware profiling, low-RAM protection, pre-flight readiness checks, and automated crash remediation.",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "FPS Optimizer, JVM Stutter Guards & Config Healing",
+      "purpose": "Details launcher/fps_optimizer.py and FPS_BOOST_SUITE: tuned G1GC/ZGC JVM argument generation, mod config optimization with syntax healing (_heal_broken_mod_configs), Linux/Windows GPU and VSync anti-lock environment variables (respecting disable_vsync=False), options.txt tuning, and reversible .orig.bak backups.",
+      "parent": "Performance, Hardware Tuning & Diagnostics",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "7-Tier Hardware Profiling, Ultra-Perf & Crash Doctor",
+      "purpose": "Details launcher/hardware_tuner.py, launcher/ultra_perf.py, launcher/diagnostics.py, and launcher/crash_doctor.py: 7-tier hardware classification (ultra_low through extreme), safe normal default process priority, low-RAM starvation guards (compute_ultra_perf_plan), astren_ultra preset, Hyperdrive Turbo 1-click optimization, pre-flight system readiness checks (Java, RAM, GPU/Vulkan, accounts, duplicate mods), and automated Minecraft crash-report parsing and remediation.",
+      "parent": "Performance, Hardware Tuning & Diagnostics",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Native Rust Core (astren-core)",
+      "purpose": "Overview of the 65-command native Rust binary (rust_core/ -> astren-core), its zero-panic production policy (zero .unwrap()/panic!()), cross-compilation targets (Linux, Windows, macOS), 24/24 release test suite, and seamless Python fallback architecture.",
+      "page_notes": [
+        {
+          "content": "State clearly that rust_core compiles with zero warnings and enforces panic-free production code across all modules."
+        }
+      ]
+    },
+    {
+      "title": "Rust Bridge, 65-Command Protocol & Launch/Horizon Engines",
+      "purpose": "Details launcher/rust_bridge.py, rust_core/Cargo.toml, rust_core/src/main.rs, rust_core/src/astren_launch.rs, rust_core/src/launch_engine.rs (astren-launch-verify, astren-launch-cmd --stdin, default repo omar9devx/astren-client), and rust_core/src/horizon_engine.rs: 65-command CLI & persistent stdin/stdout bridge, deterministic pipe FD cleanup in _close_locked(), multithreaded downloads, SHA-256 hashing, safe ZIP extraction, server pinging, and automatic Python fallback.",
+      "parent": "Native Rust Core (astren-core)",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Rust Utility, Hardware & Diagnostics Modules",
+      "purpose": "Documents the specialized Rust modules inside rust_core/src/: api_client.rs, diagnostics_engine.rs, hardware_engine.rs, jvm_engine.rs, mc_resolver.rs, mod_configs.rs, and ui_engine.rs.",
+      "parent": "Native Rust Core (astren-core)",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Frontend UI, Themes & Visual Assets",
+      "purpose": "Overview of the pywebview frontend in ui/ and branding/desktop assets in assets/astren/, linking to child pages for controller architecture, interactive workflows, and visual design.",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Frontend State, 14-Tab Navigation, Wizard & WebView2 Hardening",
+      "purpose": "Details ui/index.html and ui/app.js: global reactive state, all 14 tabs (Play, Profiles, Mods, Packs, Shifter Studio, Mize, Servers, Downloads, Skins, Java, Logs, Settings, etc.), hardened api() bridge readiness guard (requiring typeof raw.get_bootstrap_state === 'function' to defeat Windows WebView2 empty-API startup races), _bootstrapping lock with 8x retry, 4-step First-Run Setup Wizard, Ctrl+K Command Palette (17 ranked actions), interactive Shift Studio HUD editor (276px preview stage), and _emit_event listeners.",
+      "parent": "Frontend UI, Themes & Visual Assets",
+      "page_notes": [
+        {
+          "content": "Detail the Windows WebView2 startup race fix where window.pywebview.api is initially injected as an empty object before methods bind."
+        }
+      ]
+    },
+    {
+      "title": "Ember Slate Dark, Pearl Light, Arabic RTL & Assets",
+      "purpose": "Covers ui/styles.css (648 balanced CSS rule blocks, Ember Slate dark default, Pearl Light theme overrides via html[data-theme='light'], accent palettes, Lite UI mode, full Arabic RTL sidebar layout, dark .shifter-search, 276px zero-overlap .shifter-hud-stage), ui/icons/ (astren-logo.png, astren-hero-bg.jpg, astren.ico, multi-size PNGs, SVG icon set), and assets/astren/.",
+      "parent": "Frontend UI, Themes & Visual Assets",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Build, Packaging & CI/CD Pipeline",
+      "purpose": "Details multi-platform packaging scripts (build.sh, build_appimage.sh, build_setup.sh, build_exe.ps1 with -OneFile/onedir and Authenticode signing, build_macos.sh signed .app/DMG/Portable ZIP, build_mize.sh, build_rust_core.sh/.bat, AstrenClient.spec, hooks/rth_webkit.py, installer/AstrenClientSetup.nsi, version_info.txt) and all four GitHub Actions workflows in .github/workflows/ (zip-to-release.yml inbox/*.zip + workflow_dispatch draft release pipeline, build-appimage.yml, build-mize-jars.yml, build-shifter-jars.yml).",
+      "page_notes": [
+        {
+          "content": "Document the native smoke-test gates on every OS (--smoke-test on Windows EXE, --appimage-extract-and-run --smoke-test on Linux AppImage, codesign --verify + --smoke-test on macOS .app) and the 10-asset multi-platform release bundle."
+        }
+      ]
+    },
+    {
+      "title": "Testing, Audits & Verification Suites",
+      "purpose": "Documents the full verification matrix: tests/ (485 Python tests across unit, adversarial, exhaustive security matrix, 7-tier hardware, Rust expansion, cross-platform Windows/macOS contracts, deep audit, and review-fix suites), tests/test_ui_all_buttons_e2e.js (231 visible buttons audited, 0 dead buttons), tests/test_shift_studio.js, Rust cargo test --release (24 tests), Java CoreSelfTests (MizeCoreSelfTest 58/58 + AstrenShifter CoreSelfTest 45/45), and audit docs (RELEASE_AUDIT.md, COMPATIBILITY.md, NATIVE_GUI.md).",
+      "parent": "Build, Packaging & CI/CD Pipeline",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Glossary",
+      "purpose": "Authoritative definitions of codebase-specific terminology, subsystems, presets, and artifacts (LauncherBridge, astren-core, AstrenLaunch Turbo v2.1, AstrenMize, AstrenShifter, Horizon Runtime, FPS_BOOST_SUITE, astren_ultra, Hyperdrive Turbo, Shift Studio, Ember Slate, Pearl Light, _public_account, _unblock_windows_zone_identifiers, AppDir, .orig.bak, Pre-Flight Check, Adoptium API, Lite UI, inbox/) with exact file pointers.",
+      "page_notes": [
+        {
+          "content": "Ensure every glossary entry links directly to the defining file(s) in the repository."
+        }
+      ]
+    }
+  ]
+}
