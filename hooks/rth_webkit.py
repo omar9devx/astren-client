@@ -17,6 +17,11 @@ import os
 import shutil
 import sys
 
+# Prevent blank/white screens and EGL/DMABUF crashes on Wayland + NVIDIA/AMD/Intel
+# before libwebkit2gtk-4.1 initializes its compositor.
+if sys.platform.startswith("linux"):
+    os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
+
 _DST = "/tmp/astren-webkit-4.1"
 _HOST_HELPER_DIRS = (
     "/usr/libexec/webkit2gtk-4.1",

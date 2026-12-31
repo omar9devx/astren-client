@@ -450,6 +450,8 @@ def build_launch_command_python(
         cmd.append(log_cfg_arg)
 
     cmd.extend(jvm_args_json)
+    if sys.platform == "darwin" and "-XstartOnFirstThread" not in cmd:
+        cmd.append("-XstartOnFirstThread")
     cmd.append(main_class)
     cmd.extend(game_args_json)
 

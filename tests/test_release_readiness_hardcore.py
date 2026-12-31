@@ -200,5 +200,103 @@ class TestReleaseReadinessHardcore(unittest.TestCase):
         self.assertIn("https://github.com/omar9devx/astren-client", vinfo)
 
 
+    def test_11_macos_xstart_on_first_thread_guaranteed_in_python_and_rust(self) -> None:
+        from unittest import mock
+        from launcher.astren_launch import build_launch_command_python
+
+        with tempfile.TemporaryDirectory() as td:
+            mc = Path(td)
+            base_dir = mc / "versions" / "1.21.4"
+            base_dir.mkdir(parents=True)
+            (base_dir / "1.21.4.json").write_text(json.dumps({
+                "id": "1.21.4",
+                "mainClass": "net.minecraft.client.main.Main",
+                "libraries": [],
+                "arguments": {"jvm": ["-Dbase=1"], "game": ["--version", "1.21.4"]},
+            }), encoding="utf-8")
+            ver_id = "fabric-loader-0.16.10-1.21.4"
+            ver_dir = mc / "versions" / ver_id
+            ver_dir.mkdir(parents=True)
+            ver_json = {
+                "id": ver_id,
+                "inheritsFrom": "1.21.4",
+                "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+                "libraries": [{"name": "net.fabricmc:fabric-loader:0.16.10"}],
+                "arguments": {"jvm": ["-Dtest=1"], "game": ["--version", ver_id]},
+            }
+            (ver_dir / f"{ver_id}.json").write_text(json.dumps(ver_json), encoding="utf-8")
+            with mock.patch("launcher.astren_launch.sys.platform", "darwin"):
+                cmd = build_launch_command_python(
+                    mc,
+                    ver_id,
+                    {"executablePath": "java", "jvmArguments": ["-Xmx2G"], "username": "Tester"},
+                )
+            self.assertEqual(cmd.count("-XstartOnFirstThread"), 1, f"Expected exactly one -XstartOnFirstThread on macOS: {cmd}")
+            self.assertLess(cmd.index("-XstartOnFirstThread"), cmd.index("net.fabricmc.loader.impl.launch.knot.KnotClient"))
+
+        rs_src = (ROOT / "rust_core/src/astren_launch.rs").read_text(encoding="utf-8")
+        self.assertIn('cfg!(target_os = "macos")', rs_src)
+        self.assertIn("-XstartOnFirstThread", rs_src)
+        self.assertIn("-Dlog4j.configurationFile=", rs_src)
+
+    def test_12_linux_rth_webkit_sets_dmabuf_guard_and_host_fallbacks(self) -> None:
+        rth = (ROOT / "hooks/rth_webkit.py").read_text(encoding="utf-8")
+        self.assertIn("WEBKIT_DISABLE_DMABUF_RENDERER", rth)
+        for distro_path in (
+            "/usr/libexec/webkit2gtk-4.1",
+            "/usr/lib/webkit2gtk-4.1",
+            "/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1",
+            "/usr/lib/aarch64-linux-gnu/webkit2gtk-4.1",
+        ):
+            self.assertIn(distro_path, rth)
+
+    def test_13_windows_updater_detached_process_and_macos_zip_support(self) -> None:
+        upd = (ROOT / "launcher/updater.py").read_text(encoding="utf-8")
+        self.assertIn("DETACHED_PROCESS", upd)
+        self.assertIn("CREATE_NEW_PROCESS_GROUP", upd)
+        self.assertIn("CREATE_NO_WINDOW", upd)
+        self.assertIn('(".dmg", ".zip")', upd)
+
+    def test_14_all_repo_json_files_valid_and_zero_duplicate_python_defs(self) -> None:
+        bad_json: list[str] = []
+        for jf in sorted(ROOT.rglob("*.json")):
+            if any(d in jf.parts for d in (".git", "target", "node_modules", "__pycache__", ".venv", "dist", "build")):
+                continue
+            try:
+                json.loads(jf.read_text(encoding="utf-8"))
+            except Exception as exc:
+                bad_json.append(f"{jf.relative_to(ROOT)}: {exc}")
+        self.assertEqual(bad_json, [], f"Invalid JSON files found: {bad_json}")
+
+        dups: list[str] = []
+        py_files = [ROOT / "app.py", ROOT / "dev.py"] + sorted((ROOT / "launcher").glob("*.py"))
+        for pf in py_files:
+            tree = ast.parse(pf.read_text(encoding="utf-8"), filename=str(pf))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.ClassDef)):
+                    seen: dict[str, int] = {}
+                    for item in node.body:
+                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                            if item.name in seen:
+                                dups.append(f"{pf.relative_to(ROOT)}:{item.lineno} duplicate {item.name}")
+                            seen[item.name] = item.lineno
+        self.assertEqual(dups, [], f"Duplicate Python definitions: {dups}")
+
+    def test_15_zero_hardcoded_tmp_or_unguarded_posix_in_launcher(self) -> None:
+        py_files = [ROOT / "app.py"] + sorted((ROOT / "launcher").glob("*.py"))
+        bad: list[str] = []
+        for pf in py_files:
+            for idx, line in enumerate(pf.read_text(encoding="utf-8").splitlines(), 1):
+                s = line.strip()
+                if s.startswith("#"):
+                    continue
+                if '"/tmp/' in s or "'/tmp/" in s:
+                    bad.append(f"{pf.relative_to(ROOT)}:{idx} hardcoded /tmp")
+                if ("os.getuid(" in s or "os.geteuid(" in s or "SIGKILL" in s) and not any(
+                    g in s for g in ("getattr", "hasattr", "nt")
+                ):
+                    bad.append(f"{pf.relative_to(ROOT)}:{idx} unguarded POSIX call")
+        self.assertEqual(bad, [], f"Cross-platform path/POSIX violations: {bad}")
+
 if __name__ == "__main__":
     unittest.main()

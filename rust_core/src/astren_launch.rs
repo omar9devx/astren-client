@@ -2064,13 +2064,19 @@ pub fn cmd_build_cmd(args: &[String]) {
             if !arg_tpl.is_empty() && !lf_id.is_empty() {
                 let lf_path = mc_dir.join("assets").join("log_configs").join(lf_id);
                 if lf_path.is_file() {
-                    jvm_from_json.push(arg_tpl.replace("${path}", &clean_win_path(&lf_path)));
+                    let already_set = cmd.iter().chain(jvm_from_json.iter()).any(|a| a.starts_with("-Dlog4j.configurationFile="));
+                    if !already_set {
+                        jvm_from_json.push(arg_tpl.replace("${path}", &clean_win_path(&lf_path)));
+                    }
                 }
             }
         }
     }
 
     cmd.extend(jvm_from_json);
+    if cfg!(target_os = "macos") && !cmd.iter().any(|a| a == "-XstartOnFirstThread") {
+        cmd.push("-XstartOnFirstThread".to_string());
+    }
     cmd.push(main_class.clone());
     cmd.extend(game_from_json);
 

@@ -354,9 +354,14 @@ def apply_launcher_update(asset_url: str, asset_name: str = "", expected_sha256:
 
     if sys.platform.startswith("win") and safe_name.lower().endswith(".exe"):
         final_exe = updates_dir / safe_name
+        try:
+            final_exe.unlink(missing_ok=True)
+        except OSError:
+            pass
         shutil.move(str(tmp_file), str(final_exe))
+        _detached = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         if "setup" in safe_name.lower():
-            subprocess.Popen([str(final_exe)], close_fds=True)
+            subprocess.Popen([str(final_exe)], close_fds=True, creationflags=_detached)
             return {
                 "ok": True,
                 "applied": True,
@@ -372,7 +377,7 @@ def apply_launcher_update(asset_url: str, asset_name: str = "", expected_sha256:
                 _build_windows_portable_swap_script(final_exe, target_exe, os.getpid()),
                 encoding="utf-8",
             )
-            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | _detached
             subprocess.Popen(["cmd", "/c", str(swap_cmd)], close_fds=True, creationflags=creationflags)
             return {
                 "ok": True,
@@ -384,10 +389,15 @@ def apply_launcher_update(asset_url: str, asset_name: str = "", expected_sha256:
                 "message": f"Portable update staged ({target_exe}). Close Astren Client to finish swapping automatically.",
             }
 
-    if sys.platform == "darwin" and safe_name.lower().endswith(".dmg"):
+    if sys.platform == "darwin" and safe_name.lower().endswith((".dmg", ".zip")):
         final_dmg = updates_dir / safe_name
+        try:
+            final_dmg.unlink(missing_ok=True)
+        except OSError:
+            pass
         shutil.move(str(tmp_file), str(final_dmg))
-        subprocess.Popen(["open", str(final_dmg)], close_fds=True)
+        open_cmd = ["open", str(final_dmg)] if safe_name.lower().endswith(".dmg") else ["open", "-R", str(final_dmg)]
+        subprocess.Popen(open_cmd, close_fds=True)
         return {
             "ok": True,
             "applied": True,
