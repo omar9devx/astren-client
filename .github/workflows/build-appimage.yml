@@ -41,6 +41,7 @@ jobs:
           /usr/local/bin/appimagetool --version || true
       - name: Run Rust, Java, JS, and Python tests
         run: |
+          chmod +x *.sh *.command
           (cd rust_core && cargo test --quiet)
           python -m unittest discover -s tests -p 'test*.py' -v
           node --check ui/app.js
@@ -90,7 +91,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Windows executable
         shell: pwsh
-        run: .\build_exe.ps1
+        run: .\build_exe.ps1 -OneFile
       - name: Smoke-test compiled Windows EXE natively
         shell: pwsh
         run: |
@@ -127,7 +128,7 @@ jobs:
           workspaces: rust_core
       - name: Build & test macOS App Bundle + DMG natively
         run: |
-          chmod +x *.sh
+          chmod +x *.sh *.command
           bash ./build_macos.sh
       - name: Smoke-test signed macOS App Bundle natively
         run: |

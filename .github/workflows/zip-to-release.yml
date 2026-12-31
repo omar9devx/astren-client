@@ -109,7 +109,7 @@ jobs:
               old_zip.unlink()
           (inbox / ".gitkeep").write_text("", encoding="utf-8")
 
-          for sh in Path(".").glob("*.sh"):
+          for sh in list(Path(".").glob("*.sh")) + list(Path(".").glob("*.command")):
               sh.chmod(sh.stat().st_mode | 0o111)
 
           ver = detect_version()

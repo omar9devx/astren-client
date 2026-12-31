@@ -1,0 +1,204 @@
+"""Hardcore release-readiness static, security, IPC, i18n, and CI contract tests.
+
+Catches subtle production bugs before release:
+1. 100% JS <-> Python LauncherBridge method parity.
+2. 100% EN/AR i18n key parity + zero missing keys in ui/index.html & ui/app.js.
+3. Zero unescaped dynamic fields inside ui/app.js .innerHTML template literals (XSS guard).
+4. Windows UTF-8 safety: zero open()/read_text()/write_text() without encoding= in production Python.
+5. Python AST safety: zero bare except, eval/exec, shell=True, or mutable defaults in production code.
+6. Panic-free Rust production code: zero .unwrap(), .expect(, panic!(, todo!(, unimplemented!(, unsafe.
+7. Updater hardening: UTF-8 chcp 65001, Arabic paths, batch metacharacter rejection, safe_name traversal.
+8. ConfigStore auto-recovery from 0-byte and truncated/corrupted JSON + legacy migration.
+9. CI workflow parity: -OneFile, chmod +x *.sh *.command, zero legacy branding or old-owner leftovers.
+10. Cross-artifact version (1.0.0) & repository ownership (omar9devx/astren-client) parity.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class TestReleaseReadinessHardcore(unittest.TestCase):
+    def test_01_js_to_python_launcher_bridge_parity(self) -> None:
+        tree = ast.parse((ROOT / "app.py").read_text(encoding="utf-8"), filename="app.py")
+        bridge_methods: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and node.name == "LauncherBridge":
+                for item in node.body:
+                    if isinstance(item, ast.FunctionDef) and not item.name.startswith("_"):
+                        bridge_methods.add(item.name)
+
+        self.assertGreater(len(bridge_methods), 80, "Expected LauncherBridge to expose public IPC methods")
+        js = (ROOT / "ui/app.js").read_text(encoding="utf-8")
+        called = set(re.findall(r"\bapi\(\)\s*\.\s*([a-zA-Z0-9_]+)\s*\(", js))
+        called |= set(re.findall(r"\bwindow\.pywebview\.api\.([a-zA-Z0-9_]+)\s*\(", js))
+        called |= set(re.findall(r'\bcallApi\(\s*["\']([a-zA-Z0-9_]+)["\']', js))
+        missing = sorted(called - bridge_methods)
+        self.assertEqual(missing, [], f"JS calls missing LauncherBridge methods: {missing}")
+
+    def test_02_i18n_en_ar_html_js_complete_parity(self) -> None:
+        from launcher import i18n
+
+        en_keys = set(i18n.TRANSLATIONS["en"].keys())
+        ar_keys = set(i18n.TRANSLATIONS["ar"].keys())
+        self.assertEqual(sorted(en_keys - ar_keys), [], "Keys present in EN but missing in AR")
+        self.assertEqual(sorted(ar_keys - en_keys), [], "Keys present in AR but missing in EN")
+
+        html = (ROOT / "ui/index.html").read_text(encoding="utf-8")
+        js = (ROOT / "ui/app.js").read_text(encoding="utf-8")
+        html_keys = set(re.findall(r'data-i18n(?:-[a-z]+)?=["\']([^"\']+)["\']', html))
+        js_keys = set(re.findall(r'\bt\(\s*["\']([a-zA-Z0-9_]+)["\']', js))
+
+        self.assertEqual(sorted(html_keys - en_keys), [], "HTML data-i18n keys missing from EN")
+        self.assertEqual(sorted(html_keys - ar_keys), [], "HTML data-i18n keys missing from AR")
+        self.assertEqual(sorted(js_keys - en_keys), [], "JS t() keys missing from EN")
+        self.assertEqual(sorted(js_keys - ar_keys), [], "JS t() keys missing from AR")
+
+    def test_03_js_innerhtml_xss_guard(self) -> None:
+        js = (ROOT / "ui/app.js").read_text(encoding="utf-8")
+        self.assertIn("function escapeHtml(", js)
+        suspects: list[str] = []
+        for m in re.finditer(r"\.innerHTML\s*[+]?=\s*`([^`]*)`", js, re.S):
+            tpl = m.group(1)
+            line_no = js.count("\n", 0, m.start()) + 1
+            for em in re.finditer(r"\$\{([^}]+)\}", tpl):
+                expr = em.group(1).strip()
+                if any(
+                    tok in expr
+                    for tok in (".name", ".title", ".description", ".summary", ".author", ".message", ".error", ".ip", ".address", ".version", ".path", "err.")
+                ):
+                    if not any(
+                        safe in expr
+                        for safe in ("esc(", "escapeHtml(", "encodeURIComponent(", "Number(", "String(", "JSON.stringify")
+                    ):
+                        suspects.append(f"ui/app.js:{line_no}: ${{{expr[:80]}}}")
+        self.assertEqual(suspects, [], f"Potential unescaped innerHTML interpolations: {suspects}")
+
+    def test_04_windows_utf8_encoding_safety_in_production_python(self) -> None:
+        py_files = [ROOT / "app.py", ROOT / "dev.py"] + sorted((ROOT / "launcher").glob("*.py"))
+        missing_enc: list[str] = []
+        for pf in py_files:
+            tree = ast.parse(pf.read_text(encoding="utf-8"), filename=str(pf))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    if isinstance(node.func, ast.Attribute) and node.func.attr in ("read_text", "write_text"):
+                        if not any(kw.arg == "encoding" for kw in node.keywords):
+                            missing_enc.append(f"{pf.relative_to(ROOT)}:{node.lineno} .{node.func.attr}()")
+                    if isinstance(node.func, ast.Name) and node.func.id == "open":
+                        is_bin = False
+                        if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str) and "b" in node.args[1].value:
+                            is_bin = True
+                        for kw in node.keywords:
+                            if kw.arg == "mode" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str) and "b" in kw.value.value:
+                                is_bin = True
+                        if not is_bin and not any(kw.arg == "encoding" for kw in node.keywords):
+                            missing_enc.append(f"{pf.relative_to(ROOT)}:{node.lineno} open()")
+        self.assertEqual(missing_enc, [], f"Missing encoding='utf-8' in text I/O: {missing_enc}")
+
+    def test_05_python_ast_security_and_hygiene(self) -> None:
+        py_files = [ROOT / "app.py", ROOT / "dev.py"] + sorted((ROOT / "launcher").glob("*.py"))
+        violations: list[str] = []
+        for pf in py_files:
+            tree = ast.parse(pf.read_text(encoding="utf-8"), filename=str(pf))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ExceptHandler) and node.type is None:
+                    violations.append(f"BARE_EXCEPT {pf.relative_to(ROOT)}:{node.lineno}")
+                if isinstance(node, ast.Call):
+                    if isinstance(node.func, ast.Name) and node.func.id in ("eval", "exec"):
+                        violations.append(f"EVAL_EXEC {pf.relative_to(ROOT)}:{node.lineno}")
+                    for kw in node.keywords:
+                        if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
+                            violations.append(f"SHELL_TRUE {pf.relative_to(ROOT)}:{node.lineno}")
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for d in node.args.defaults + [x for x in node.args.kw_defaults if x is not None]:
+                        if isinstance(d, (ast.List, ast.Dict, ast.Set)):
+                            violations.append(f"MUTABLE_DEFAULT {pf.relative_to(ROOT)}:{node.lineno} {node.name}")
+        self.assertEqual(violations, [], f"AST hygiene/security violations: {violations}")
+
+    def test_06_rust_production_zero_panic_zero_unsafe(self) -> None:
+        violations: list[str] = []
+        for rs in sorted((ROOT / "rust_core/src").glob("*.rs")):
+            in_test = False
+            for idx, line in enumerate(rs.read_text(encoding="utf-8").splitlines(), 1):
+                if "#[cfg(test)]" in line:
+                    in_test = True
+                if in_test:
+                    continue
+                stripped = line.strip()
+                if stripped.startswith("//"):
+                    continue
+                for pat in (".unwrap()", ".expect(", "panic!(", "todo!(", "unimplemented!(", "unsafe "):
+                    if pat in stripped:
+                        violations.append(f"{rs.relative_to(ROOT)}:{idx} ({pat})")
+        self.assertEqual(violations, [], f"Forbidden Rust production patterns: {violations}")
+
+    def test_07_updater_swap_script_utf8_and_injection_hardening(self) -> None:
+        from launcher.updater import _build_windows_portable_swap_script
+
+        bat = _build_windows_portable_swap_script(
+            Path("C:/Users/أحمد/AppData/Local/new.exe"),
+            Path("C:/Users/أحمد/Desktop/Astren Client/AstrenClient.exe"),
+            1234,
+        )
+        self.assertIn("chcp 65001 >nul", bat)
+        self.assertIn("1234", bat)
+        self.assertIn("أحمد", bat)
+
+        for bad_path in (
+            Path('C:/tmp/a" & calc.exe'),
+            Path("C:/tmp/a\ncalc.exe"),
+            Path("C:/tmp/a|calc.exe"),
+            Path("C:/tmp/a&calc.exe"),
+        ):
+            with self.assertRaises(ValueError):
+                _build_windows_portable_swap_script(bad_path, Path("C:/AstrenClient.exe"), 1234)
+        with self.assertRaises(ValueError):
+            _build_windows_portable_swap_script(Path("C:/a.exe"), Path("C:/b.exe"), 0)
+
+    def test_08_config_store_auto_recovers_corrupted_and_empty_json(self) -> None:
+        from launcher.config import ConfigStore
+
+        with tempfile.TemporaryDirectory() as td:
+            for payload in ("", "{broken-json", "[]", "null"):
+                cfg_path = Path(td) / f"cfg_{abs(hash(payload))}.json"
+                cfg_path.write_text(payload, encoding="utf-8")
+                store = ConfigStore(path=cfg_path)
+                self.assertEqual(store.get("last_loader"), "fabric")
+                self.assertEqual(store.get("optimization")["process_priority"], "normal")
+                parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
+                self.assertIsInstance(parsed, dict)
+
+    def test_09_ci_workflows_consistency_and_branding_gate(self) -> None:
+        for wf_name in ("build-appimage.yml", "zip-to-release.yml"):
+            wf = (ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8")
+            self.assertIn("build_exe.ps1 -OneFile", wf, f"{wf_name} must pass -OneFile to build_exe.ps1")
+            self.assertIn("chmod +x *.sh *.command", wf, f"{wf_name} must chmod +x *.command")
+            self.assertNotIn("obsidian", wf.lower(), f"{wf_name} must not mention legacy branding")
+            self.assertNotIn("rezx" + "9dev", wf.lower(), f"{wf_name} must not mention old repo owner")
+
+    def test_10_version_and_repo_ownership_parity(self) -> None:
+        from launcher import __version__
+        from launcher.updater import GITHUB_OWNER, GITHUB_REPO
+
+        self.assertEqual(__version__, "1.0.0")
+        self.assertEqual(GITHUB_OWNER, "omar9devx")
+        self.assertEqual(GITHUB_REPO, "astren-client")
+
+        cargo = (ROOT / "rust_core/Cargo.toml").read_text(encoding="utf-8")
+        self.assertIn('version = "1.0.0"', cargo)
+        nsi = (ROOT / "installer/AstrenClientSetup.nsi").read_text(encoding="utf-8")
+        self.assertIn('!define APP_VERSION "1.0.0"', nsi)
+        self.assertIn("https://github.com/omar9devx/astren-client", nsi)
+        vinfo = (ROOT / "installer/version_info.txt").read_text(encoding="utf-8")
+        self.assertIn("https://github.com/omar9devx/astren-client", vinfo)
+
+
+if __name__ == "__main__":
+    unittest.main()

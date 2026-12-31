@@ -450,6 +450,7 @@ class ConfigStore:
                     pass
             data = _normalize_config(copy.deepcopy(DEFAULT_CONFIG))
             self._apply_env_keys(data)
+            self._write_atomic(data)
             return data
         merged = self._transform_secrets(_normalize_config(_deep_merge(DEFAULT_CONFIG, raw)), protect=False)
         self._apply_env_keys(merged)

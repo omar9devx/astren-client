@@ -193,18 +193,27 @@ def backup_user_config_before_update() -> Path:
 
 
 def _build_windows_portable_swap_script(staged_exe: Path, target_exe: Path, pid: int) -> str:
-    """Generate a self-deleting Windows batch script to swap a running portable .exe after exit."""
+    """Generate a self-deleting UTF-8 Windows batch script to swap a running portable .exe after exit."""
+    pid_int = int(pid)
+    if pid_int <= 0:
+        raise ValueError(f"Invalid PID for swap script: {pid}")
+    staged_s = str(staged_exe)
+    target_s = str(target_exe)
+    for label, val in (("staged_exe", staged_s), ("target_exe", target_s)):
+        if any(ch in val for ch in ('"', "\r", "\n", "&", "|", "<", ">", "^")):
+            raise ValueError(f"Unsafe batch metacharacter in {label}: {val!r}")
     return (
         "@echo off\r\n"
+        "chcp 65001 >nul\r\n"
         "setlocal\r\n"
         f":waitloop\r\n"
-        f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul\r\n'
+        f'tasklist /FI "PID eq {pid_int}" 2>nul | find "{pid_int}" >nul\r\n'
         "if not errorlevel 1 (\r\n"
         "  ping -n 2 127.0.0.1 >nul\r\n"
         "  goto waitloop\r\n"
         ")\r\n"
-        f'move /Y "{staged_exe}" "{target_exe}" >nul\r\n'
-        f'start "" "{target_exe}"\r\n'
+        f'move /Y "{staged_s}" "{target_s}" >nul\r\n'
+        f'start "" "{target_s}"\r\n'
         'del "%~f0"\r\n'
     )
 
@@ -300,7 +309,8 @@ def apply_launcher_update(asset_url: str, asset_name: str = "", expected_sha256:
     backup_path = backup_user_config_before_update()
     updates_dir = APP_DIR / "updates"
     updates_dir.mkdir(parents=True, exist_ok=True)
-    safe_name = Path(asset_name or "AstrenClient-update").name
+    raw_name = Path(asset_name or "AstrenClient-update").name
+    safe_name = "AstrenClient-update" if raw_name in ("", ".", "..") else raw_name
     tmp_file = Path(tempfile.mkdtemp(dir=str(updates_dir))) / safe_name
 
     with requests.get(url, stream=True, timeout=60, verify=True, headers={"User-Agent": f"AstrenClient/{__version__}"}) as resp:
