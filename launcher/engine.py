@@ -66,6 +66,7 @@ from launcher.fps_optimizer import (  # noqa: F401 — modular FPS engine re-exp
     configure_macos_launch_env,
     configure_windows_gpu_and_fullscreen,
     set_windows_high_res_timer,
+    apply_gpu_adaptive_fps_options,
     apply_graphics_api_preference,
     check_renderer_mod_status,
     ensure_baseline_fps_options,
@@ -2408,22 +2409,41 @@ class LauncherEngine:
                         "info",
                     )
                 else:
-                    _fast_gc = quick_pick_best_jvm_preset(
-                        java_exe=java_exe,
-                        max_ram_mb=ram_mb,
-                        mc_version=target_mc,
-                        fallback_preset="astren_cloor",
-                    )
-                    preset = str(_fast_gc.get("selected_preset") or "astren_cloor")
-                    if _fast_gc.get("winner"):
-                        _w = _fast_gc["winner"]
-                        self._log(
-                            f"Fast GC check ({_fast_gc.get('duration_s', 0)}s) picked '{preset}' "
-                            f"({int(_w.get('ops_per_sec', 0))} ops/s, max {_w.get('max_pause_ms', 0)}ms)",
-                            "info",
-                        )
+                    _gc_cache = self._config.get("optimization.fast_gc_cache", {})
+                    _gc_key = f"{java_exe}|{ram_mb}"
+                    _now_ts = int(time.time())
+                    if (
+                        isinstance(_gc_cache, dict)
+                        and _gc_cache.get("key") == _gc_key
+                        and _gc_cache.get("preset")
+                        and (_now_ts - int(_gc_cache.get("ts") or 0)) < 7 * 86400
+                    ):
+                        preset = str(_gc_cache["preset"])
+                        self._log(f"Fast GC cached preset '{preset}' (instant launch)", "info")
                     else:
-                        self._log(f"Fast GC check fell back to '{preset}'", "info")
+                        _fast_gc = quick_pick_best_jvm_preset(
+                            java_exe=java_exe,
+                            max_ram_mb=ram_mb,
+                            mc_version=target_mc,
+                            fallback_preset="astren_cloor",
+                        )
+                        preset = str(_fast_gc.get("selected_preset") or "astren_cloor")
+                        try:
+                            self._config.set(
+                                "optimization.fast_gc_cache",
+                                {"key": _gc_key, "preset": preset, "ts": _now_ts},
+                            )
+                        except Exception:
+                            pass
+                        if _fast_gc.get("winner"):
+                            _w = _fast_gc["winner"]
+                            self._log(
+                                f"Fast GC check ({_fast_gc.get('duration_s', 0)}s) picked '{preset}' "
+                                f"({int(_w.get('ops_per_sec', 0))} ops/s, max {_w.get('max_pause_ms', 0)}ms)",
+                                "info",
+                            )
+                        else:
+                            self._log(f"Fast GC check fell back to '{preset}'", "info")
             except Exception:
                 preset = "astren_cloor"
         jvm_args = build_optimized_jvm_args(preset, effective_java_major, min_ram_mb, ram_mb, custom_jvm, mc_version=target_mc)
@@ -2434,14 +2454,16 @@ class LauncherEngine:
                 if _val.get("rejected_flags"):
                     rej_names = ", ".join(r["flag"] for r in _val["rejected_flags"][:6])
                     self._log(f"Filtered unsupported JVM flag(s) for Java {effective_java_major}: {rej_names}", "warn")
-        # v1.0 AstrenShifter: clean-room multi-loader mod sync (never uses -javaagent or legacy internal JAR).
+        # v1.0 AstrenShifter + AstrenMize: parallel multi-loader sync for faster launch startup
         native_gui = False
         internal_mod_state = {"active": False, "supported": False}
         shifter_state: dict[str, Any] = {"active": False, "enabled": False, "supported": False, "reason": "skipped"}
-        try:
+        mize_state: dict[str, Any] = {"active": False, "enabled": True, "supported": False, "reason": "skipped"}
+
+        def _sync_shifter() -> dict[str, Any]:
             from launcher.shifter_manager import sync_shifter_for_launch
             shifter_enabled_cfg = self._config.get("shifter.enabled", None)
-            shifter_state = sync_shifter_for_launch(
+            return sync_shifter_for_launch(
                 game_dir,
                 target_mc,
                 loader,
@@ -2451,19 +2473,11 @@ class LauncherEngine:
                 cache_dir=CACHE_DIR / "shifter",
                 log_cb=self._log,
             )
-            if shifter_state.get("active"):
-                self._log(shifter_state.get("message") or "AstrenShifter synced.", "info")
-            elif shifter_state.get("enabled") and shifter_state.get("message"):
-                self._log(f"AstrenShifter inactive: {shifter_state.get('message')}", "warn")
-        except Exception as exc:
-            self._log(f"AstrenShifter sync skipped: {exc}", "warn")
 
-        # v1.0 AstrenMize: dedicated in-game Optimization Engine & Ember Slate UI overhaul
-        mize_state: dict[str, Any] = {"active": False, "enabled": True, "supported": False, "reason": "skipped"}
-        try:
+        def _sync_mize() -> dict[str, Any]:
             from launcher.mize_manager import sync_mize_for_launch
             mize_enabled_cfg = self._config.get("mize.enabled", None)
-            mize_state = sync_mize_for_launch(
+            return sync_mize_for_launch(
                 game_dir,
                 target_mc,
                 loader,
@@ -2473,12 +2487,26 @@ class LauncherEngine:
                 cache_dir=CACHE_DIR / "mize",
                 log_cb=self._log,
             )
-            if mize_state.get("active"):
-                self._log(mize_state.get("message") or "AstrenMize synced.", "info")
-            elif mize_state.get("enabled") and mize_state.get("message"):
-                self._log(mize_state.get("message"), "info")
-        except Exception as exc:
-            self._log(f"AstrenMize sync skipped: {exc}", "warn")
+
+        with ThreadPoolExecutor(max_workers=2) as _sync_pool:
+            _f_shifter = _sync_pool.submit(_sync_shifter)
+            _f_mize = _sync_pool.submit(_sync_mize)
+            try:
+                shifter_state = _f_shifter.result()
+                if shifter_state.get("active"):
+                    self._log(shifter_state.get("message") or "AstrenShifter synced.", "info")
+                elif shifter_state.get("enabled") and shifter_state.get("message"):
+                    self._log(f"AstrenShifter inactive: {shifter_state.get('message')}", "warn")
+            except Exception as exc:
+                self._log(f"AstrenShifter sync skipped: {exc}", "warn")
+            try:
+                mize_state = _f_mize.result()
+                if mize_state.get("active"):
+                    self._log(mize_state.get("message") or "AstrenMize synced.", "info")
+                elif mize_state.get("enabled") and mize_state.get("message"):
+                    self._log(mize_state.get("message"), "info")
+            except Exception as exc:
+                self._log(f"AstrenMize sync skipped: {exc}", "warn")
 
         # Dynamic FPS >=3.11.11 dropped PowerState.HIDDEN: rewrite a stale
         # config/dynamic_fps.json unconditionally (even with auto-tune off), or
@@ -2491,9 +2519,21 @@ class LauncherEngine:
 
         self._progress("Applying performance & display settings...", 74, 100)
         auto_tune = bool(self._config.get("optimization.auto_tune_options", False))
+        from launcher.hardware_tuner import detect_gpu_info
+        _gpu = detect_gpu_info()
+        _fp_report = self._config.get("fps_perf.last_report", {})
+        _fp_mode = str(_fp_report.get("mode") or "balanced") if isinstance(_fp_report, dict) else "balanced"
+        # Always set optimal Graphics API (OpenGL on legacy GPUs -> skips 4s Vulkan fail) & clamp 18-FPS GPU bottlenecks
+        _gfx_api = apply_graphics_api_preference(game_dir, target_mc, _gpu, force_update=False)
+        if _gfx_api.get("preference"):
+            self._log(f"MC {target_mc} Graphics API preference: {_gfx_api['preference']}", "info")
+        _gpu_fps_res = apply_gpu_adaptive_fps_options(game_dir, _gpu, fps_perf_mode=_fp_mode)
+        if _gpu_fps_res.get("clamped"):
+            self._log(
+                f"FPS-PERF GPU tune ({_gpu.get('name', 'GPU')}): {', '.join(_gpu_fps_res['clamped'][:6])}",
+                "info",
+            )
         if auto_tune:
-            from launcher.hardware_tuner import detect_gpu_info
-            _gpu = detect_gpu_info()
             _ultra_active = bool(self._config.get("optimization.ultra_perf_enabled", False))
             _extreme_mode = (preset == "extreme_fps") or _ultra_active
             opt_res = apply_safe_game_optimizations(game_dir, extreme=_extreme_mode, force_update=False)
@@ -2512,9 +2552,6 @@ class LauncherEngine:
                 only_installed=True,
                 extreme=_extreme_mode,
             )
-            _gfx_api = apply_graphics_api_preference(game_dir, target_mc, _gpu, force_update=False)
-            if _gfx_api.get("preference"):
-                self._log(f"MC {target_mc} Graphics API preference: {_gfx_api['preference']}", "info")
             _rend = check_renderer_mod_status(Path(game_dir) / "mods", mc_version=target_mc, loader=loader)
             if _rend.get("warning"):
                 self._log(_rend["warning"], "warn")
@@ -2689,11 +2726,6 @@ class LauncherEngine:
         if self._active_process is not None:
             raise RuntimeError("Minecraft is running or still shutting down.")
 
-        try:
-            if self._config.get("optimization.auto_tune_options", False):
-                self.tune_active_mod_configs(overwrite=False)
-        except Exception:
-            pass
         plan = self.build_launch_command(mc_version, loader, server_address=server_address)
         high_prio = self._config.get("optimization.process_priority", "normal") == "high"
 

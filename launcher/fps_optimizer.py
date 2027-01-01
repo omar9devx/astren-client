@@ -896,6 +896,29 @@ def _is_mc_26_4_or_newer(mc_version: str) -> bool:
     return (major > 26) or (major == 26 and minor >= 4)
 
 
+_LEGACY_NO_VULKAN12_GPU_TOKENS = (
+    "quadro k", "quadro m", "quadro 600", "quadro 1000", "quadro 2000", "quadro 3000",
+    "quadro 4000", "quadro 5000", "quadro nvs", "nvs ",
+    "gtx 4", "gtx 5", "gtx 6", "gtx 7", "gtx 8", "gtx 9",
+    "gt 4", "gt 5", "gt 6", "gt 7", "gt 8", "gt 9", "gt 10",
+    "mx110", "mx130", "mx150", "mx230", "mx250",
+    "hd graphics", "uhd graphics 6", "radeon hd", "radeon r5", "radeon r7", "radeon r9",
+    "llvmpipe", "swiftshader", "microsoft basic",
+)
+
+
+def is_legacy_or_weak_gpu(gpu_info: dict[str, Any] | None) -> bool:
+    """Return True if the GPU is legacy (Kepler/Maxwell/Quadro K-M/GTX 600-900) or weak integrated."""
+    gpu = gpu_info or {}
+    gpu_class = str(gpu.get("gpu_class") or "unknown").lower()
+    gpu_name = str(gpu.get("name") or "").lower()
+    if gpu_class in ("integrated_weak", "dedicated_low"):
+        return True
+    if any(tok in gpu_name for tok in _LEGACY_NO_VULKAN12_GPU_TOKENS):
+        return True
+    return False
+
+
 def choose_graphics_api_preference(
     gpu_info: dict[str, Any] | None,
     mc_version: str,
@@ -912,6 +935,11 @@ def choose_graphics_api_preference(
     # macOS Apple Silicon / Metal via MoltenVK vastly outperforms legacy macOS OpenGL 4.1
     if os_l == "macos" or gpu_class == "apple_silicon" or "apple" in gpu_name:
         return "prefer_vulkan"
+
+    # Legacy GPUs (Kepler/Maxwell/Quadro K-series/GTX 600-900/Intel HD) lack Vulkan 1.2 + VK_KHR_synchronization2.
+    # Forcing OpenGL avoids a 4+ second Vulkan backend creation failure on every launch.
+    if is_legacy_or_weak_gpu(gpu):
+        return "prefer_opengl"
 
     # Modern dedicated GPUs & Intel Arc / Iris Xe / Radeon RDNA shine on Vulkan 1.2+
     if gpu_class in ("dedicated_high", "dedicated_mid"):
@@ -950,7 +978,7 @@ def apply_graphics_api_preference(
             if line.startswith("graphicsApiPreference:"):
                 found = True
                 cur = line.split(":", 1)[1].strip().lower()
-                if force_update or cur in ("", "default"):
+                if force_update or cur in ("", "default") or (cur == "prefer_vulkan" and pref == "prefer_opengl"):
                     if cur != pref:
                         out_lines.append(f"graphicsApiPreference:{pref}")
                         changed = True
@@ -971,6 +999,149 @@ def apply_graphics_api_preference(
         return {"applied": changed, "preference": pref, "created": False}
     except OSError:
         return {"applied": False, "preference": pref, "created": False}
+
+
+def apply_gpu_adaptive_fps_options(
+    game_dir: Path,
+    gpu_info: dict[str, Any] | None = None,
+    fps_perf_mode: str = "balanced",
+) -> dict[str, Any]:
+    """Clamp heavy GPU/CPU options.txt bottlenecks on legacy/weak GPUs (zero mods touched).
+
+    Prevents 15-20 FPS lockups caused by Vanilla defaults (renderDistance:12, simulationDistance:12,
+    mipmapLevels:4, fancy clouds/graphics, entity shadows) on OpenGL 3.3 / 2GB VRAM / integrated GPUs.
+    """
+    options_path = Path(game_dir) / "options.txt"
+    legacy_gpu = is_legacy_or_weak_gpu(gpu_info)
+    low_mode = legacy_gpu or str(fps_perf_mode or "").lower() in ("low_end", "ultra_low_end")
+    max_render = 7 if low_mode else 10
+    max_sim = 5 if low_mode else 8
+    max_mipmap = 0 if low_mode else 2
+
+    if not options_path.exists():
+        # Let apply_safe_game_optimizations create options.txt if missing
+        return apply_safe_game_optimizations(game_dir, extreme=low_mode, force_update=False)
+
+    try:
+        lines = options_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        enforced: dict[str, str] = {
+            "enableVsync": "false",
+            "syncChunkWrites": "false",
+            "prioritizeChunkUpdates": "0",
+            "chunkBuilderMode": "0",
+            "chunkSectionFadeInTime": "0.0",
+            "menuBackgroundBlurriness": "0",
+            "glDebugVerbosity": "0",
+            "useVbo": "true",
+            "useNativeTransport": "true",
+        }
+        if low_mode:
+            enforced.update({
+                "graphicsMode": "0",
+                "clouds": "false",
+                "entityShadows": "false",
+                "biomeBlendRadius": "0",
+                "ao": "false",
+                "particles": "1",
+                "entityDistanceScaling": "0.5",
+                "weatherRadius": "4",
+            })
+
+        changed = False
+        clamped_keys: list[str] = []
+        seen: set[str] = set()
+        out_lines: list[str] = []
+
+        for line in lines:
+            if ":" not in line:
+                out_lines.append(line)
+                continue
+            k, v = line.split(":", 1)
+            val_s = v.strip()
+            if k == "renderDistance":
+                seen.add(k)
+                try:
+                    cur = int(val_s)
+                except ValueError:
+                    cur = 12
+                if cur > max_render:
+                    out_lines.append(f"renderDistance:{max_render}")
+                    clamped_keys.append(f"renderDistance:{cur}->{max_render}")
+                    changed = True
+                else:
+                    out_lines.append(line)
+            elif k == "simulationDistance":
+                seen.add(k)
+                try:
+                    cur = int(val_s)
+                except ValueError:
+                    cur = 12
+                if cur > max_sim:
+                    out_lines.append(f"simulationDistance:{max_sim}")
+                    clamped_keys.append(f"simulationDistance:{cur}->{max_sim}")
+                    changed = True
+                else:
+                    out_lines.append(line)
+            elif k == "mipmapLevels":
+                seen.add(k)
+                try:
+                    cur = int(val_s)
+                except ValueError:
+                    cur = 4
+                if cur > max_mipmap:
+                    out_lines.append(f"mipmapLevels:{max_mipmap}")
+                    clamped_keys.append(f"mipmapLevels:{cur}->{max_mipmap}")
+                    changed = True
+                else:
+                    out_lines.append(line)
+            elif k == "maxFps":
+                seen.add(k)
+                try:
+                    cur = int(val_s)
+                except ValueError:
+                    cur = 60
+                if cur <= 60:
+                    out_lines.append("maxFps:260")
+                    clamped_keys.append(f"maxFps:{cur}->260")
+                    changed = True
+                else:
+                    out_lines.append(line)
+            elif k in enforced:
+                seen.add(k)
+                if val_s != enforced[k]:
+                    out_lines.append(f"{k}:{enforced[k]}")
+                    clamped_keys.append(f"{k}:{enforced[k]}")
+                    changed = True
+                else:
+                    out_lines.append(line)
+            else:
+                out_lines.append(line)
+
+        for k, val in enforced.items():
+            if k not in seen:
+                out_lines.append(f"{k}:{val}")
+                changed = True
+        if "renderDistance" not in seen and low_mode:
+            out_lines.append(f"renderDistance:{max_render}")
+            changed = True
+        if "simulationDistance" not in seen:
+            out_lines.append(f"simulationDistance:{max_sim}")
+            changed = True
+        if "mipmapLevels" not in seen:
+            out_lines.append(f"mipmapLevels:{max_mipmap}")
+            changed = True
+
+        if changed:
+            _backup_options_file(options_path)
+            _write_text_atomic(options_path, "\n".join(out_lines) + "\n")
+        return {
+            "updated": changed,
+            "low_mode": low_mode,
+            "legacy_gpu": legacy_gpu,
+            "clamped": clamped_keys,
+        }
+    except OSError:
+        return {"updated": False, "low_mode": low_mode, "legacy_gpu": legacy_gpu, "clamped": []}
 
 
 def check_renderer_mod_status(mods_dir: Path, mc_version: str = "", loader: str = "fabric") -> dict[str, Any]:

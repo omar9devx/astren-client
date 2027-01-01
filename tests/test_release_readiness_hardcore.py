@@ -298,5 +298,54 @@ class TestReleaseReadinessHardcore(unittest.TestCase):
                     bad.append(f"{pf.relative_to(ROOT)}:{idx} unguarded POSIX call")
         self.assertEqual(bad, [], f"Cross-platform path/POSIX violations: {bad}")
 
+
+    def test_16_i18n_nav_java_and_zero_swapped_arabic_in_english(self) -> None:
+        from launcher.i18n import TRANSLATIONS
+        ar_re = re.compile(r"[\u0600-\u06FF]")
+        self.assertEqual(TRANSLATIONS["en"]["nav_java"], "Java")
+        self.assertEqual(TRANSLATIONS["ar"]["nav_java"], "جافا")
+        swapped = [
+            k for k, v in TRANSLATIONS["en"].items()
+            if k != "lang_ar" and ar_re.search(str(v))
+        ]
+        self.assertEqual(swapped, [], f"Arabic text leaked into English i18n keys: {swapped}")
+
+    def test_17_legacy_gpu_prefers_opengl_and_clamps_18fps_bottlenecks(self) -> None:
+        from launcher.fps_optimizer import (
+            apply_gpu_adaptive_fps_options,
+            apply_graphics_api_preference,
+            choose_graphics_api_preference,
+            is_legacy_or_weak_gpu,
+        )
+        quadro = {"name": "Quadro K2100M/PCIe/SSE2", "vendor": "nvidia", "gpu_class": "dedicated_mid"}
+        self.assertTrue(is_legacy_or_weak_gpu(quadro))
+        self.assertEqual(choose_graphics_api_preference(quadro, "26.4.1", os_name="windows"), "prefer_opengl")
+
+        with tempfile.TemporaryDirectory() as td:
+            gd = Path(td)
+            (gd / "options.txt").write_text(
+                "graphicsApiPreference:prefer_vulkan\nrenderDistance:12\nsimulationDistance:12\nmipmapLevels:4\nenableVsync:true\n",
+                encoding="utf-8",
+            )
+            gfx = apply_graphics_api_preference(gd, "26.4.1", quadro, os_name="windows")
+            self.assertEqual(gfx["preference"], "prefer_opengl")
+            res = apply_gpu_adaptive_fps_options(gd, quadro, fps_perf_mode="balanced")
+            self.assertTrue(res["updated"])
+            self.assertTrue(res["legacy_gpu"])
+            out = (gd / "options.txt").read_text(encoding="utf-8")
+            self.assertIn("graphicsApiPreference:prefer_opengl", out)
+            self.assertIn("renderDistance:7", out)
+            self.assertIn("simulationDistance:5", out)
+            self.assertIn("mipmapLevels:0", out)
+            self.assertIn("enableVsync:false", out)
+
+    def test_18_fps_perf_native_ram_gpu_awareness_and_fast_gc_cache(self) -> None:
+        from launcher.fps_perf import _classify_mode
+        self.assertEqual(_classify_mode(80.0, 24.0, 8, legacy_gpu=True)[0], "low_end")
+        self.assertEqual(_classify_mode(65.0, 24.0, 8, legacy_gpu=False)[0], "max_fps")
+        eng_src = (ROOT / "launcher/engine.py").read_text(encoding="utf-8")
+        self.assertIn("optimization.fast_gc_cache", eng_src)
+        self.assertIn("apply_gpu_adaptive_fps_options", eng_src)
+
 if __name__ == "__main__":
     unittest.main()
