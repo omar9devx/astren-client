@@ -1067,11 +1067,18 @@ fn run_install_profile_processors(
             total,
         );
 
-        let output = Command::new(java_exe)
+        let mut proc_cmd = Command::new(java_exe);
+        proc_cmd
             .arg("-cp")
             .arg(&cp)
             .arg(&main_class)
-            .args(&proc_args)
+            .args(&proc_args);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            proc_cmd.creation_flags(0x0800_0000);
+        }
+        let output = proc_cmd
             .output()
             .map_err(|e| format!("Failed spawning Java processor {}: {}", main_class, e))?;
 

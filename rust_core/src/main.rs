@@ -2775,7 +2775,12 @@ fn detect_gpu_native() -> serde_json::Value {
             ("powershell", vec!["-NoProfile", "-NonInteractive", "-Command", "(Get-CimInstance Win32_VideoController).Name"]),
             ("wmic", vec!["path", "win32_VideoController", "get", "name"]),
         ] {
-            if let Ok(out) = std::process::Command::new(prog).args(&args).output() {
+            use std::os::windows::process::CommandExt;
+            if let Ok(out) = std::process::Command::new(prog)
+                .args(&args)
+                .creation_flags(0x0800_0000)
+                .output()
+            {
                 if out.status.success() {
                     for ln in String::from_utf8_lossy(&out.stdout).lines() {
                         let t = ln.trim();

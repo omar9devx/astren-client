@@ -5,6 +5,11 @@ use serde_json::{json, Value};
 use std::fs;
 
 pub fn probe_system_ram_mb() -> u64 {
+    static CACHED_RAM_MB: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *CACHED_RAM_MB.get_or_init(probe_system_ram_mb_uncached)
+}
+
+fn probe_system_ram_mb_uncached() -> u64 {
     #[cfg(target_os = "linux")]
     {
         if let Ok(txt) = fs::read_to_string("/proc/meminfo") {
@@ -33,7 +38,13 @@ pub fn probe_system_ram_mb() -> u64 {
             ("powershell", vec!["-NoProfile", "-NonInteractive", "-Command", "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory"]),
             ("wmic", vec!["ComputerSystem", "get", "TotalPhysicalMemory", "/value"]),
         ] {
-            if let Ok(out) = std::process::Command::new(prog).args(&args).output() {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            if let Ok(out) = std::process::Command::new(prog)
+                .args(&args)
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            {
                 if out.status.success() {
                     let s = String::from_utf8_lossy(&out.stdout);
                     for tok in s.split(|c: char| !c.is_ascii_digit()) {

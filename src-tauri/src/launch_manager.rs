@@ -142,7 +142,14 @@ fn java_binary_name() -> &'static str {
 }
 
 fn probe_java_major(java_path: &Path) -> Option<u32> {
-    let output = Command::new(java_path).arg("-version").output().ok()?;
+    let mut cmd = Command::new(java_path);
+    cmd.arg("-version");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let output = cmd.output().ok()?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let combined = format!("{stderr}\n{stdout}");
@@ -593,6 +600,11 @@ pub fn launch_game(
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
 
     #[cfg(target_os = "linux")]
     {
