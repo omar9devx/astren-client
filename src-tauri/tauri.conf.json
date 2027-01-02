@@ -29,10 +29,10 @@
     "active": true,
     "targets": "all",
     "icon": [
-      "../ui/icons/astren-64.png",
+      "../ui/icons/astren-32.png",
+      "../ui/icons/astren-128.png",
       "../ui/icons/astren-256.png",
-      "../ui/icons/astren.ico",
-      "../ui/icons/astren.icns"
+      "../ui/icons/astren.ico"
     ],
     "publisher": "Astren Client Contributors",
     "category": "Game",

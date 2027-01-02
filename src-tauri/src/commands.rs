@@ -159,11 +159,13 @@ pub fn preview_jvm_args(
     let total_ram = probe_system_ram_mb();
     let safe_max = clamp_safe_ram_mb(max_ram_mb, total_ram);
     let safe_min = min_ram_mb.min(safe_max).max(512);
+    let safe_min_u32 = u32::try_from(safe_min).unwrap_or(u32::MAX);
+    let safe_max_u32 = u32::try_from(safe_max).unwrap_or(u32::MAX);
     let args = build_optimized_jvm_args(
         &preset,
         java_major,
-        safe_min,
-        safe_max,
+        safe_min_u32,
+        safe_max_u32,
         custom_args.as_deref().unwrap_or(""),
         mc_version.as_deref().unwrap_or("1.21.4"),
     );
@@ -199,5 +201,13 @@ mod tests {
         let rep = run_fps_perf_now(Some("Intel HD Graphics 4000".into()));
         assert_eq!(rep.get("ok").and_then(Value::as_bool), Some(true));
         assert_eq!(rep.get("mods_edited").and_then(Value::as_bool), Some(false));
+    }
+
+    #[test]
+    fn preview_jvm_args_clamps_and_returns_flags() {
+        let rep = preview_jvm_args("balanced".into(), 21, 1024, 4096, None, Some("1.21.4".into()));
+        assert_eq!(rep.get("ok").and_then(Value::as_bool), Some(true));
+        let args = rep.get("args").and_then(Value::as_array);
+        assert!(args.is_some_and(|list| !list.is_empty()));
     }
 }
