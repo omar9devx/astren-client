@@ -1955,6 +1955,20 @@ class LauncherEngine:
         safe_name = Path(filename or f"{_slugify(title)}.jar").name
         dest = mods_dir / safe_name
 
+        # Remove older duplicate version of the same mod to prevent modloader glitches/crashes
+        _mod_stem_prefix = re.split(r"[-_+](?:v?\d|mc\d|fabric|forge|neoforge|quilt)", safe_name.lower(), maxsplit=1)[0].strip("-_+")
+        if len(_mod_stem_prefix) >= 3:
+            for _old_jar in list(mods_dir.glob("*.jar")):
+                if _old_jar.name == safe_name:
+                    continue
+                _old_prefix = re.split(r"[-_+](?:v?\d|mc\d|fabric|forge|neoforge|quilt)", _old_jar.name.lower(), maxsplit=1)[0].strip("-_+")
+                if _old_prefix == _mod_stem_prefix:
+                    try:
+                        _old_jar.unlink()
+                        self._log(f"Replaced older mod version: {_old_jar.name}", "info")
+                    except OSError:
+                        pass
+
         self._log(f"Downloading mod {title} ({safe_name})...")
         self._download_file(download_url, dest, f"Installing {title}", sha1, size)
 
@@ -2454,6 +2468,20 @@ class LauncherEngine:
                 if _val.get("rejected_flags"):
                     rej_names = ", ".join(r["flag"] for r in _val["rejected_flags"][:6])
                     self._log(f"Filtered unsupported JVM flag(s) for Java {effective_java_major}: {rej_names}", "warn")
+        # Auto-ensure version-matching Fabric API so Shift GUI (AstrenShifter) & AstrenMize activate out-of-the-box
+        if str(loader or "").strip().lower() in ("fabric", "quilt"):
+            try:
+                from launcher.shifter_manager import ensure_fabric_api_in_mods
+                ensure_fabric_api_in_mods(
+                    game_dir=game_dir,
+                    mc_version=target_mc,
+                    loader=loader,
+                    cache_dir=CACHE_DIR / "fabric_api",
+                    log_cb=self._log,
+                )
+            except Exception as exc:
+                self._log(f"Fabric API check skipped: {exc}", "warn")
+
         # v1.0 AstrenShifter + AstrenMize: parallel multi-loader sync for faster launch startup
         native_gui = False
         internal_mod_state = {"active": False, "supported": False}

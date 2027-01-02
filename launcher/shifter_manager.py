@@ -804,6 +804,129 @@ def _app_bundle_root() -> Path:
 _JAVAC_CACHE: dict[tuple[str, str], str | None] = {}
 
 
+def _fabric_api_matches_mc(jar_name: str, mc_version: str) -> bool:
+    """Return True if a fabric-api jar filename matches mc_version (exact or same minor)."""
+    low = jar_name.lower()
+    mc_low = (mc_version or "").strip().lower()
+    if not mc_low:
+        return True
+    if mc_low in low:
+        return True
+    m = re.match(r"^(\d+)\.(\d+)", mc_low)
+    if m:
+        minor_tag = f"{m.group(1)}.{m.group(2)}"
+        if f"+{minor_tag}" in low or f"-{minor_tag}" in low:
+            return True
+    return False
+
+
+def ensure_fabric_api_in_mods(
+    game_dir: Path,
+    mc_version: str,
+    loader: str,
+    cache_dir: Path | None = None,
+    log_cb: Any = None,
+) -> Path | None:
+    """Ensure a version-matching Fabric API JAR is present in <game_dir>/mods/ for Fabric/Quilt.
+
+    Auto-downloads from Modrinth (project P7dR8mSH) and caches locally so Shift GUI (AstrenShifter)
+    and AstrenMize work out-of-the-box for every player without manual mod setup.
+    """
+    ldr = (loader or "").strip().lower()
+    if ldr not in {"fabric", "quilt"}:
+        return None
+    mc_v = (mc_version or "").strip()
+    if not mc_v:
+        return None
+
+    mods_dir = Path(game_dir) / "mods"
+    mods_dir.mkdir(parents=True, exist_ok=True)
+
+    existing = sorted(mods_dir.glob("fabric-api*.jar"))
+    matching = [j for j in existing if _fabric_api_matches_mc(j.name, mc_v)]
+    if matching:
+        # Remove any stale mismatched fabric-api jars to prevent Fabric Loader conflicts
+        for stale in existing:
+            if stale not in matching:
+                try:
+                    stale.unlink()
+                except OSError:
+                    pass
+        return matching[0]
+
+    # Check local cache first (instant offline hit)
+    fapi_cache = (Path(cache_dir) if cache_dir else (Path(game_dir).parent / "cache" / "fabric_api"))
+    fapi_cache.mkdir(parents=True, exist_ok=True)
+    cached_hits = [j for j in sorted(fapi_cache.glob("fabric-api*.jar"), reverse=True) if _fabric_api_matches_mc(j.name, mc_v)]
+    if cached_hits:
+        src = cached_hits[0]
+        dest = mods_dir / src.name
+        for stale in existing:
+            try:
+                stale.unlink()
+            except OSError:
+                pass
+        shutil.copy2(src, dest)
+        if callable(log_cb):
+            log_cb(f"Installed cached Fabric API ({src.name}) for MC {mc_v}.", "info")
+        return dest
+
+    # Fetch matching Fabric API from Modrinth API (project P7dR8mSH)
+    try:
+        import urllib.parse
+        from .apis import HTTP_SESSION
+        params = urllib.parse.urlencode({
+            "loaders": '["fabric"]',
+            "game_versions": json.dumps([mc_v]),
+        })
+        url = f"https://api.modrinth.com/v2/project/P7dR8mSH/version?{params}"
+        resp = HTTP_SESSION.get(url, timeout=12)
+        if resp.status_code != 200:
+            return None
+        versions = resp.json()
+        if not isinstance(versions, list) or not versions:
+            return None
+        chosen_file = None
+        for ver in versions:
+            files = ver.get("files") or []
+            primary = next((f for f in files if f.get("primary") and str(f.get("filename", "")).endswith(".jar")), None)
+            if not primary:
+                primary = next((f for f in files if str(f.get("filename", "")).endswith(".jar")), None)
+            if primary and primary.get("url"):
+                chosen_file = primary
+                break
+        if not chosen_file:
+            return None
+
+        fname = Path(str(chosen_file["filename"])).name
+        dl_url = str(chosen_file["url"])
+        if callable(log_cb):
+            log_cb(f"Auto-downloading Fabric API ({fname}) for Shift GUI & AstrenMize...", "info")
+        r_dl = HTTP_SESSION.get(dl_url, timeout=30)
+        if r_dl.status_code != 200 or len(r_dl.content) < 50_000:
+            return None
+
+        cached_path = fapi_cache / fname
+        tmp_cache = fapi_cache / f".{fname}.tmp"
+        tmp_cache.write_bytes(r_dl.content)
+        os.replace(tmp_cache, cached_path)
+
+        for stale in existing:
+            try:
+                stale.unlink()
+            except OSError:
+                pass
+        dest = mods_dir / fname
+        shutil.copy2(cached_path, dest)
+        if callable(log_cb):
+            log_cb(f"Fabric API ready: {fname} — Shift GUI will activate automatically.", "success")
+        return dest
+    except Exception as exc:
+        if callable(log_cb):
+            log_cb(f"Fabric API auto-download skipped: {exc}", "warn")
+        return None
+
+
 def _find_javac_for_build(java_path: str | Path | None = None, minecraft_dir: Path | None = None) -> str | None:
     """Locate javac next to the active Java runtime, inside AstrenClient runtimes, or on PATH (cached)."""
     cache_key = (str(java_path or ""), str(minecraft_dir or ""))
@@ -954,7 +1077,7 @@ def auto_build_shifter_jar(
             minor_tag = f"{vt[0]}.{vt[1]}" if vt is not None else ""
             exact = [j for j in all_sibling if mc_version in j.name]
             minor = [j for j in all_sibling if minor_tag and minor_tag in j.name]
-            fapi_jars = exact or minor or all_sibling
+            fapi_jars = exact or minor
     if not fapi_jars:
         if callable(log_cb):
             log_cb("AstrenShifter auto-build waiting for Fabric API in instance mods/.", "warn")
@@ -1167,13 +1290,22 @@ def sync_shifter_for_launch(
             diag = (
                 f"Config synced; add matching Fabric API to mods/ or place {jar_name} to activate Shift GUI in-game."
             )
+        stale_removed: list[str] = []
+        if mods_dir.is_dir():
+            for existing in list(mods_dir.glob(f"{SHIFTER_JAR_PREFIX}*.jar")):
+                if existing.name != jar_name:
+                    try:
+                        existing.unlink()
+                        stale_removed.append(existing.name)
+                    except OSError:
+                        pass
         return {
             "active": False,
             "enabled": True,
             "supported": True,
             "reason": "jar_not_bundled",
             "message": diag,
-            "removed_jars": [],
+            "removed_jars": stale_removed,
             "jar_path": None,
             "config_path": str(cfg_path),
         }

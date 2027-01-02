@@ -347,5 +347,24 @@ class TestReleaseReadinessHardcore(unittest.TestCase):
         self.assertIn("optimization.fast_gc_cache", eng_src)
         self.assertIn("apply_gpu_adaptive_fps_options", eng_src)
 
+
+    def test_19_shifter_auto_fabric_api_and_no_cross_version_sibling_leak(self) -> None:
+        from launcher.shifter_manager import _fabric_api_matches_mc
+        self.assertTrue(_fabric_api_matches_mc("fabric-api-0.115.0+1.21.4.jar", "1.21.4"))
+        self.assertFalse(_fabric_api_matches_mc("fabric-api-0.97.0+1.20.4.jar", "1.21.4"))
+        sh_src = (ROOT / "launcher/shifter_manager.py").read_text(encoding="utf-8")
+        mz_src = (ROOT / "launcher/mize_manager.py").read_text(encoding="utf-8")
+        self.assertNotIn("exact or minor or all_sibling", sh_src)
+        self.assertNotIn("exact or minor or all_sibling", mz_src)
+        eng_src = (ROOT / "launcher/engine.py").read_text(encoding="utf-8")
+        self.assertIn("ensure_fabric_api_in_mods", eng_src)
+
+    def test_20_windows_webview2_no_ignore_gpu_blocklist(self) -> None:
+        app_src = (ROOT / "app.py").read_text(encoding="utf-8")
+        wv_lines = [ln for ln in app_src.splitlines() if "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS" in ln]
+        self.assertTrue(wv_lines)
+        for ln in wv_lines:
+            self.assertNotIn("--ignore-gpu-blocklist", ln)
+
 if __name__ == "__main__":
     unittest.main()

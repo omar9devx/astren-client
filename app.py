@@ -108,7 +108,7 @@ def _configure_windows_and_macos_runtime() -> None:
     """Configure crisp Per-Monitor V2 DPI & Taskbar ID on Windows, and native Cocoa stability on macOS."""
     if sys.platform.startswith("win") or os.name == "nt":
         _unblock_windows_zone_identifiers()
-        os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--enable-gpu-rasterization --ignore-gpu-blocklist")
+        os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--enable-gpu-rasterization")
         try:
             import ctypes
             try:

@@ -368,7 +368,7 @@ def auto_build_mize_jar(
             minor_tag = f"{vt[0]}.{vt[1]}" if vt is not None else ""
             exact = [j for j in all_sibling if mc_version in j.name]
             minor = [j for j in all_sibling if minor_tag and minor_tag in j.name]
-            fapi_jars = exact or minor or all_sibling
+            fapi_jars = exact or minor
     if not fapi_jars:
         if callable(log_cb):
             log_cb("AstrenMize auto-build waiting for Fabric API in instance mods/.", "warn")
