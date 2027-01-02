@@ -26,6 +26,19 @@
     set_all_instance_mods_enabled: ["enabled"],
     delete_instance_mod: ["filename"],
     disable_conflicting_mods: ["filenames"],
+    // Phase 3 — Launch
+    launch_game: ["mcVersion", "loader", "serverAddress"],
+    // Phase 3 — Modrinth & Downloads
+    search_modpacks: ["query", "mcVersion", "loader", "offset", "projectType", "sortBy", "limit"],
+    get_modpack_versions: ["projectId", "mcVersion", "loader"],
+    install_mod_from_url: ["title", "downloadUrl", "filename", "expectedSha1", "expectedSha256"],
+    cancel_download: ["taskId"],
+    set_parallel_downloads: ["workers"],
+    // Phase 3 — Skins
+    import_skin_base64: ["name", "b64Data", "model"],
+    select_skin: ["skinId"],
+    set_skin_model: ["skinId", "model"],
+    delete_skin: ["skinId"],
   });
 
   function buildInvokePayload(command, args) {

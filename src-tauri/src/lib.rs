@@ -3,15 +3,22 @@
 pub mod auth_store;
 pub mod commands;
 pub mod config_store;
+pub mod downloads_manager;
 pub mod instances_store;
+pub mod launch_manager;
 pub mod mods_store;
+pub mod skins_store;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let config_state = config_store::ConfigState::load_default();
+    let launch_state = launch_manager::LaunchState::new();
+    let download_state = downloads_manager::DownloadState::new();
 
     let result = tauri::Builder::default()
         .manage(config_state)
+        .manage(launch_state)
+        .manage(download_state)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .invoke_handler(tauri::generate_handler![
@@ -48,6 +55,27 @@ pub fn run() {
             mods_store::delete_instance_mod,
             mods_store::check_mod_conflicts,
             mods_store::disable_conflicting_mods,
+            // Phase 3 — Launch Lifecycle & Java Discovery
+            launch_manager::get_java_catalog,
+            launch_manager::get_console_logs,
+            launch_manager::get_game_status,
+            launch_manager::launch_game,
+            launch_manager::kill_game,
+            // Phase 3 — Modrinth Search & Verified Download Manager
+            downloads_manager::search_modpacks,
+            downloads_manager::get_modpack_versions,
+            downloads_manager::install_mod_from_url,
+            downloads_manager::get_downloads_state,
+            downloads_manager::cancel_download,
+            downloads_manager::cancel_all_downloads,
+            downloads_manager::clear_finished_downloads,
+            downloads_manager::set_parallel_downloads,
+            // Phase 3 — Local / Offline Skins
+            skins_store::get_skins_state,
+            skins_store::import_skin_base64,
+            skins_store::select_skin,
+            skins_store::set_skin_model,
+            skins_store::delete_skin,
         ])
         .run(tauri::generate_context!());
 
