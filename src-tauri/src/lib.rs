@@ -1,13 +1,21 @@
 //! Astren Client v1.1 — Tauri v2 application entrypoint.
 
+pub mod auth_store;
 pub mod commands;
+pub mod config_store;
+pub mod instances_store;
+pub mod mods_store;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let config_state = config_store::ConfigState::load_default();
+
     let result = tauri::Builder::default()
+        .manage(config_state)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .invoke_handler(tauri::generate_handler![
+            // Phase 1 — Core diagnostics, hardware, JVM & launch guard
             commands::get_app_metadata,
             commands::get_rust_core_status,
             commands::get_platform_info,
@@ -16,6 +24,30 @@ pub fn run() {
             commands::run_fps_perf_now,
             commands::validate_launch_target,
             commands::preview_jvm_args,
+            // Phase 2 — Persistent Config
+            config_store::get_config,
+            config_store::set_config_value,
+            config_store::update_config,
+            config_store::get_bootstrap_state,
+            // Phase 2 — Accounts & Auth
+            auth_store::list_accounts,
+            auth_store::add_cracked_account,
+            auth_store::set_active_account,
+            auth_store::remove_account,
+            // Phase 2 — Instances (MC 1.20+ Modded-Only)
+            instances_store::list_instances,
+            instances_store::create_instance,
+            instances_store::select_instance,
+            instances_store::update_instance,
+            instances_store::copy_instance,
+            instances_store::delete_instance,
+            // Phase 2 — Instance Mods & Conflict Detector
+            mods_store::list_instance_mods,
+            mods_store::toggle_instance_mod,
+            mods_store::set_all_instance_mods_enabled,
+            mods_store::delete_instance_mod,
+            mods_store::check_mod_conflicts,
+            mods_store::disable_conflicting_mods,
         ])
         .run(tauri::generate_context!());
 
