@@ -24,6 +24,12 @@ declare global {
   }
 }
 
+const SINGLE_OBJECT_WRAPPED_COMMANDS = new Set<string>([
+  "update_config",
+  "save_shift_gui_config",
+  "save_mize_config",
+]);
+
 const TAURI_COMMAND_PARAM_MAP: Readonly<Record<string, readonly string[]>> = {
   // Phase 1
   ui_rank_palette: ["query"],
@@ -48,7 +54,8 @@ const TAURI_COMMAND_PARAM_MAP: Readonly<Record<string, readonly string[]>> = {
   set_all_instance_mods_enabled: ["enabled"],
   delete_instance_mod: ["filename"],
   disable_conflicting_mods: ["filenames"],
-  // Phase 3 — Launch
+  // Phase 3 & 4 — AstrenLaunch
+  install_version: ["mcVersion", "loader"],
   launch_game: ["mcVersion", "loader", "serverAddress"],
   // Phase 3 — Modrinth & Downloads
   search_modpacks: ["query", "mcVersion", "loader", "offset", "projectType", "sortBy", "limit"],
@@ -61,6 +68,11 @@ const TAURI_COMMAND_PARAM_MAP: Readonly<Record<string, readonly string[]>> = {
   select_skin: ["skinId"],
   set_skin_model: ["skinId", "model"],
   delete_skin: ["skinId"],
+  // Phase 4 — Shift GUI, AstrenMize & Sync
+  save_shift_gui_config: ["cfg"],
+  save_mize_config: ["cfg"],
+  apply_mize_preset: ["presetId"],
+  sync_internal_mods: ["mcVersion", "loader"],
 };
 
 function buildInvokePayload(command: string, args: unknown[]): Record<string, unknown> {
@@ -69,7 +81,7 @@ function buildInvokePayload(command: string, args: unknown[]): Record<string, un
     typeof args[0] === "object" &&
     args[0] !== null &&
     !Array.isArray(args[0]) &&
-    command !== "update_config"
+    !SINGLE_OBJECT_WRAPPED_COMMANDS.has(command)
   ) {
     return args[0] as Record<string, unknown>;
   }

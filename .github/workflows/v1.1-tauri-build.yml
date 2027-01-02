@@ -25,18 +25,24 @@ jobs:
           cargo test --release
 
   build-tauri:
-    name: Build Tauri v2 (${{ matrix.platform }})
+    name: Build Tauri v2 Installer (${{ matrix.platform }})
     needs: verify-rust-core
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: windows-latest
-            args: ""
+            artifact_name: AstrenClient-v1.1-Windows-x64
+            tauri_args: "--bundles nsis"
+            bundle_glob: "src-tauri/target/release/bundle/nsis/*.exe"
           - platform: macos-latest
-            args: "--target aarch64-apple-darwin"
+            artifact_name: AstrenClient-v1.1-macOS-arm64
+            tauri_args: "--target aarch64-apple-darwin --bundles dmg"
+            bundle_glob: "src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg"
           - platform: ubuntu-22.04
-            args: ""
+            artifact_name: AstrenClient-v1.1-Linux-amd64
+            tauri_args: "--bundles deb"
+            bundle_glob: "src-tauri/target/release/bundle/deb/*.deb"
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -51,6 +57,11 @@ jobs:
       - name: Verify Tauri v2 crate tests
         working-directory: src-tauri
         run: cargo test
-      - name: Build Tauri v2 release binary
-        working-directory: src-tauri
-        run: cargo build --release ${{ matrix.args }}
+      - name: Build Tauri v2 distributable installer
+        run: npx --yes @tauri-apps/cli@2 build ${{ matrix.tauri_args }}
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.bundle_glob }}
+          if-no-files-found: error

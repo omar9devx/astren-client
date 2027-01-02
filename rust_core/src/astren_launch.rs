@@ -1465,39 +1465,31 @@ pub fn cmd_plan(args: &[String]) {
     );
 }
 
-/// Command: `astren-launch-install <mc_version> <loader> <mc_dir> [workers] [java_exe] [loader_version]`
-pub fn cmd_install(args: &[String]) {
+/// In-process AstrenLaunch Turbo v2.1 installer (1.20+ modded-only).
+pub fn install_modded_version(
+    mc_version: &str,
+    loader_raw: &str,
+    mc_dir_raw: &str,
+    workers_req: usize,
+    java_exe: &str,
+    pinned_loader_ver: &str,
+) -> Value {
     let started = Instant::now();
-    let mc_version = args.first().map(|s| s.as_str()).unwrap_or("");
-    let loader_raw = args.get(1).map(|s| s.as_str()).unwrap_or("");
-    let mc_dir_raw = args.get(2).map(|s| s.as_str()).unwrap_or("");
-    let workers: usize = auto_worker_count(
-        args.get(3)
-            .and_then(|s| s.parse::<usize>().ok())
-            .unwrap_or(0),
-    );
-    let java_exe = args.get(4).map(|s| s.as_str()).unwrap_or("");
-    let pinned_loader_ver = args.get(5).map(|s| s.as_str()).unwrap_or("");
+    let workers: usize = auto_worker_count(workers_req);
 
     if mc_dir_raw.is_empty() {
-        println!("{}", json!({"ok": false, "error": "Missing minecraft_dir argument"}));
-        return;
+        return json!({"ok": false, "error": "Missing minecraft_dir argument"});
     }
     if !is_supported_mc_1_20_plus(mc_version) {
-        println!(
-            "{}",
-            json!({
+        return json!({
                 "ok": false,
                 "error": format!("Minecraft '{}' is unsupported. AstrenLaunch requires Minecraft 1.20+.", mc_version)
-            })
-        );
-        return;
+            });
     }
     let loader = match validate_modded_loader(loader_raw) {
         Ok(l) => l,
         Err(e) => {
-            println!("{}", json!({"ok": false, "error": e}));
-            return;
+            return json!({"ok": false, "error": e});
         }
     };
 
@@ -1508,8 +1500,7 @@ pub fn cmd_install(args: &[String]) {
     let base_json = match resolve_mojang_version_json(&agent, mc_version) {
         Ok(v) => v,
         Err(e) => {
-            println!("{}", json!({"ok": false, "error": e}));
-            return;
+            return json!({"ok": false, "error": e});
         }
     };
 
@@ -1525,9 +1516,7 @@ pub fn cmd_install(args: &[String]) {
             pinned_loader_ver,
         ) {
             Ok((version_id, downloaded, skipped, processors_run)) => {
-                println!(
-                    "{}",
-                    json!({
+                return json!({
                         "ok": true,
                         "engine": "AstrenLaunch",
                         "phase": 2,
@@ -1539,22 +1528,19 @@ pub fn cmd_install(args: &[String]) {
                         "skipped": skipped,
                         "processors_run": processors_run,
                         "elapsed_ms": started.elapsed().as_millis() as u64
-                    })
-                );
+                    });
             }
             Err(e) => {
-                println!("{}", json!({"ok": false, "error": e}));
+                return json!({"ok": false, "error": e});
             }
         }
-        return;
     }
 
     emit_progress(&format!("Resolving {} profile...", loader), 5, 100);
     let (loader_version_id, loader_json) = match resolve_loader_profile_json(&agent, mc_version, &loader) {
         Ok(v) => v,
         Err(e) => {
-            println!("{}", json!({"ok": false, "error": e}));
-            return;
+            return json!({"ok": false, "error": e});
         }
     };
 
@@ -1562,18 +1548,15 @@ pub fn cmd_install(args: &[String]) {
     let base_dir = mc_dir.join("versions").join(mc_version);
     let loader_dir = mc_dir.join("versions").join(&loader_version_id);
     if let Err(e) = fs::create_dir_all(&base_dir).and_then(|_| fs::create_dir_all(&loader_dir)) {
-        println!("{}", json!({"ok": false, "error": format!("Failed creating version dirs: {}", e)}));
-        return;
+        return json!({"ok": false, "error": format!("Failed creating version dirs: {}", e)});
     }
     let base_json_path = base_dir.join(format!("{}.json", mc_version));
     let loader_json_path = loader_dir.join(format!("{}.json", loader_version_id));
     if let Err(e) = fs::write(&base_json_path, serde_json::to_string_pretty(&base_json).unwrap_or_default()) {
-        println!("{}", json!({"ok": false, "error": format!("Failed writing base JSON: {}", e)}));
-        return;
+        return json!({"ok": false, "error": format!("Failed writing base JSON: {}", e)});
     }
     if let Err(e) = fs::write(&loader_json_path, serde_json::to_string_pretty(&loader_json).unwrap_or_default()) {
-        println!("{}", json!({"ok": false, "error": format!("Failed writing loader JSON: {}", e)}));
-        return;
+        return json!({"ok": false, "error": format!("Failed writing loader JSON: {}", e)});
     }
 
     // Build unified download queue: Client JAR + Libraries
@@ -1604,8 +1587,7 @@ pub fn cmd_install(args: &[String]) {
     let (lib_dl, lib_skip) = match run_parallel_downloads(tasks, workers, "Downloading libraries & client JAR...") {
         Ok(res) => res,
         Err(e) => {
-            println!("{}", json!({"ok": false, "error": e}));
-            return;
+            return json!({"ok": false, "error": e});
         }
     };
 
@@ -1629,8 +1611,7 @@ pub fn cmd_install(args: &[String]) {
                 size: ai.get("size").and_then(|v| v.as_u64()),
             };
             if let Err(e) = download_one_task(&agent, &ai_task) {
-                println!("{}", json!({"ok": false, "error": format!("Asset index download failed: {}", e)}));
-                return;
+                return json!({"ok": false, "error": format!("Asset index download failed: {}", e)});
             }
             if let Ok(raw_idx) = fs::read_to_string(&idx_path) {
                 if let Ok(idx_json) = serde_json::from_str::<Value>(&raw_idx) {
@@ -1662,8 +1643,7 @@ pub fn cmd_install(args: &[String]) {
                                 asset_skip = s;
                             }
                             Err(e) => {
-                                println!("{}", json!({"ok": false, "error": e}));
-                                return;
+                                return json!({"ok": false, "error": e});
                             }
                         }
                     }
@@ -1672,9 +1652,7 @@ pub fn cmd_install(args: &[String]) {
         }
     }
 
-    println!(
-        "{}",
-        json!({
+    return json!({
             "ok": true,
             "engine": "AstrenLaunch",
             "mc_version": mc_version,
@@ -1684,10 +1662,21 @@ pub fn cmd_install(args: &[String]) {
             "downloaded": lib_dl + asset_dl,
             "skipped": lib_skip + asset_skip,
             "elapsed_ms": started.elapsed().as_millis() as u64
-        })
-    );
+        });
 }
 
+
+/// Command: `astren-launch-install <mc_version> <loader> <mc_dir> [workers] [java_exe] [loader_version]`
+pub fn cmd_install(args: &[String]) {
+    let mc_version = args.first().map(|s| s.as_str()).unwrap_or("");
+    let loader_raw = args.get(1).map(|s| s.as_str()).unwrap_or("");
+    let mc_dir_raw = args.get(2).map(|s| s.as_str()).unwrap_or("");
+    let workers_req = args.get(3).and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+    let java_exe = args.get(4).map(|s| s.as_str()).unwrap_or("");
+    let pinned_loader_ver = args.get(5).map(|s| s.as_str()).unwrap_or("");
+    let result = install_modded_version(mc_version, loader_raw, mc_dir_raw, workers_req, java_exe, pinned_loader_ver);
+    println!("{result}");
+}
 fn load_modded_version_chain(mc_dir: &Path, version_id: &str) -> Result<Vec<Value>, String> {
     let mut chain: Vec<Value> = Vec::new();
     let mut visited: HashSet<String> = HashSet::new();
@@ -1859,23 +1848,8 @@ fn collect_arg_entries(
     }
 }
 
-/// Command: `astren-launch-cmd <json_or_--stdin>` (1.20+ modded-only modern command builder).
-pub fn cmd_build_cmd(args: &[String]) {
-    let raw_payload = if args.first().map(|s| s.as_str()) == Some("--stdin") {
-        let mut buf = String::new();
-        let _ = io::stdin().read_to_string(&mut buf);
-        buf
-    } else {
-        args.first().cloned().unwrap_or_default()
-    };
-
-    let req: Value = match serde_json::from_str(&raw_payload) {
-        Ok(v) => v,
-        Err(e) => {
-            println!("{}", json!({"ok": false, "error": format!("Invalid JSON payload: {}", e)}));
-            return;
-        }
-    };
+/// In-process AstrenLaunch modern 1.20+ modded-only command builder.
+pub fn build_launch_command(req: &Value) -> Value {
 
     let mc_dir = PathBuf::from(req.get("minecraft_dir").and_then(|v| v.as_str()).unwrap_or(""));
     let version_id = req.get("version_id").and_then(|v| v.as_str()).unwrap_or("");
@@ -1883,15 +1857,13 @@ pub fn cmd_build_cmd(args: &[String]) {
     let java_exe = req.get("java_exe").and_then(|v| v.as_str()).unwrap_or("");
 
     if version_id.is_empty() || java_exe.is_empty() || !mc_dir.is_dir() {
-        println!("{}", json!({"ok": false, "error": "Missing minecraft_dir, version_id, or java_exe"}));
-        return;
+        return json!({"ok": false, "error": "Missing minecraft_dir, version_id, or java_exe"});
     }
 
     let chain = match load_modded_version_chain(&mc_dir, version_id) {
         Ok(c) => c,
         Err(e) => {
-            println!("{}", json!({"ok": false, "error": e}));
-            return;
+            return json!({"ok": false, "error": e});
         }
     };
 
@@ -2103,9 +2075,7 @@ pub fn cmd_build_cmd(args: &[String]) {
         }
     }
 
-    println!(
-        "{}",
-        json!({
+    return json!({
             "ok": true,
             "engine": "AstrenLaunch",
             "version_id": version_id,
@@ -2113,10 +2083,30 @@ pub fn cmd_build_cmd(args: &[String]) {
             "missing_libs": missing_libs,
             "argfile_used": argfile_used,
             "cmd": cmd
-        })
-    );
+        });
 }
 
+
+/// Command: `astren-launch-cmd <json_or_--stdin>` (1.20+ modded-only modern command builder).
+pub fn cmd_build_cmd(args: &[String]) {
+    let raw_payload = if args.first().map(|s| s.as_str()) == Some("--stdin") {
+        let mut buf = String::new();
+        let _ = io::stdin().read_to_string(&mut buf);
+        buf
+    } else {
+        args.first().cloned().unwrap_or_default()
+    };
+
+    let req: Value = match serde_json::from_str(&raw_payload) {
+        Ok(v) => v,
+        Err(e) => {
+            println!("{}", json!({"ok": false, "error": format!("Invalid JSON payload: {}", e)}));
+            return;
+        }
+    };
+    let result = build_launch_command(&req);
+    println!("{result}");
+}
 #[cfg(test)]
 mod tests {
     use super::*;

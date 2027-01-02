@@ -7,6 +7,7 @@ pub mod downloads_manager;
 pub mod instances_store;
 pub mod launch_manager;
 pub mod mods_store;
+pub mod shifter_mize_sync;
 pub mod skins_store;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -55,10 +56,11 @@ pub fn run() {
             mods_store::delete_instance_mod,
             mods_store::check_mod_conflicts,
             mods_store::disable_conflicting_mods,
-            // Phase 3 — Launch Lifecycle & Java Discovery
+            // Phase 3 & 4 — AstrenLaunch Installer, Launch Lifecycle & Java Discovery
             launch_manager::get_java_catalog,
             launch_manager::get_console_logs,
             launch_manager::get_game_status,
+            launch_manager::install_version,
             launch_manager::launch_game,
             launch_manager::kill_game,
             // Phase 3 — Modrinth Search & Verified Download Manager
@@ -76,6 +78,14 @@ pub fn run() {
             skins_store::select_skin,
             skins_store::set_skin_model,
             skins_store::delete_skin,
+            // Phase 4 — Shift GUI, AstrenMize & Auto Fabric API Sync
+            shifter_mize_sync::get_shift_gui_config,
+            shifter_mize_sync::save_shift_gui_config,
+            shifter_mize_sync::reset_shift_gui_layout,
+            shifter_mize_sync::get_mize_config,
+            shifter_mize_sync::save_mize_config,
+            shifter_mize_sync::apply_mize_preset,
+            shifter_mize_sync::sync_internal_mods,
         ])
         .run(tauri::generate_context!());
 
