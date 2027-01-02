@@ -1,0 +1,56 @@
+name: Astren Client v1.1 (Tauri v2 + Rust) CI
+
+on:
+  push:
+    branches:
+      - v1.1-tauri
+  pull_request:
+    branches:
+      - v1.1-tauri
+  workflow_dispatch:
+
+jobs:
+  verify-rust-core:
+    name: Verify astren-core (lib + bin)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Check & test astren-core lib + bin
+        working-directory: rust_core
+        run: |
+          cargo check --all-targets
+          cargo test --release
+
+  build-tauri:
+    name: Build Tauri v2 (${{ matrix.platform }})
+    needs: verify-rust-core
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ""
+          - platform: macos-latest
+            args: "--target aarch64-apple-darwin"
+          - platform: ubuntu-22.04
+            args: ""
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
+      - name: Install Linux WebKitGTK / Tauri deps
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Verify Tauri v2 crate tests
+        working-directory: src-tauri
+        run: cargo test
+      - name: Build Tauri v2 release binary
+        working-directory: src-tauri
+        run: cargo build --release ${{ matrix.args }}
