@@ -277,6 +277,25 @@ fn write_atomic_json(path: &Path, data: &Value) -> Result<(), String> {
     Ok(())
 }
 
+fn set_nested_value(node: &mut Value, parts: &[&str], value: Value) {
+    let Some((first, rest)) = parts.split_first() else {
+        return;
+    };
+    if !node.is_object() {
+        *node = Value::Object(Map::new());
+    }
+    if let Some(map) = node.as_object_mut() {
+        if rest.is_empty() {
+            map.insert((*first).to_string(), value);
+        } else {
+            let child = map
+                .entry((*first).to_string())
+                .or_insert_with(|| Value::Object(Map::new()));
+            set_nested_value(child, rest, value);
+        }
+    }
+}
+
 impl ConfigState {
     pub fn load_default() -> Self {
         Self::load_at(resolve_app_dir())
@@ -350,25 +369,7 @@ impl ConfigState {
             return Err("Config key path cannot be empty.".into());
         }
         self.mutate(|cfg| {
-            let mut cursor = cfg;
-            for key in &parts[..parts.len() - 1] {
-                if !cursor.is_object() {
-                    *cursor = Value::Object(Map::new());
-                }
-                if let Some(map) = cursor.as_object_mut() {
-                    cursor = map
-                        .entry((*key).to_string())
-                        .or_insert_with(|| Value::Object(Map::new()));
-                }
-            }
-            if !cursor.is_object() {
-                *cursor = Value::Object(Map::new());
-            }
-            if let Some(map) = cursor.as_object_mut() {
-                if let Some(last) = parts.last() {
-                    map.insert((*last).to_string(), value);
-                }
-            }
+            set_nested_value(cfg, &parts, value);
             Ok(())
         })?;
         let snap = self.snapshot()?;
